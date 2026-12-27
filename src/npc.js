@@ -157,12 +157,27 @@ function signalOncomingRoute() {
     .turn(L.center, L.north - 77, 25, Math.PI, Math.PI * 2).finish();
 }
 
+// 北侧主路闭环：双向经过 STOP 支路口，让支路车辆真正需要让行；西端短路掉头，东侧绕环岛返回。
+const WEST_MAIN_TURN_X = L.west - 87;
+function westMainRoute() {
+  return createRoute('west-main').move(L.west + 100, L.north - 25)
+    .line(CROSSING.x - 27, L.north - 25).mark('pedestrian')
+    .line(L.center - 50, L.north - 25).mark('eastbound')
+    .curve(L.center + 25, L.north - 25, L.center + 25, L.north + 50)
+    .round(0, 0)
+    .line(L.center - 25, L.north + 50).mark('northbound')
+    .curve(L.center - 25, L.north + 25, L.center - 50, L.north + 25)
+    .line(CROSSING.x + CROSSING.width + 27, L.north + 25).mark('pedestrian')
+    .line(WEST_MAIN_TURN_X, L.north + 25)
+    .turn(WEST_MAIN_TURN_X, L.north, 25, Math.PI / 2, Math.PI * 1.5).finish();
+}
+
 const routesByRegion = new Map();
 
 export function npcRoutes(region, complex = false) {
   const key = `${region.code}:${complex}`;
   if (!routesByRegion.has(key)) {
-    const routes = [townRoute(complex), lowerEastRoute(region), lowerWestRoute(region), mainEastRoute(complex), mainWestRoute(complex), signalOncomingRoute()];
+    const routes = [townRoute(complex), lowerEastRoute(region), lowerWestRoute(region), mainEastRoute(complex), mainWestRoute(complex), signalOncomingRoute(), westMainRoute()];
     for (const route of routes) {
       // 控制线以车头为准；路线标记存车身中心，预留 19 单位车长。
       for (const marker of route.markers) {
@@ -224,19 +239,44 @@ export function sampleRoute(route, progress) {
     angle: Math.atan2(second.x - first.x, first.y - second.y) };
 }
 
+const at = (x, y) => ({ x, y });
+const NPC_COLORS = ['#d8e7cf', '#e2b482', '#b8cdb8', '#c4d1e0', '#d9c7a8', '#c9b7c4'];
+// 每项为 [路线, 起点, 车速]；起点可写成路线比例，或路线附近的地图坐标。
+// 低密度只取前两辆，因此先列出本关要练习让行的车辆。
+const DEFAULT_TRAFFIC = [['town', .24], ['lower-east', .26], ['lower-west', .54], ['signal-oncoming', .68]];
+const LEVEL_TRAFFIC = {
+  // 主路车辆依次经过 STOP 支路口，中间留出可以起步的间隙。
+  2: [['town', .24], ['west-main', at(L.west + 300, L.north + 25), 41], ['west-main', at(L.west + 400, L.north + 25), 41],
+    ['west-main', at(L.center - 25, L.north + 330), 41], ['west-main', at(L.center + 25, L.north + 250), 41]],
+  3: [['main-east', at(L.branch - 225, L.middle - 25), 41], ['main-west', at(L.east - 25, L.middle + 130), 41],
+    ['town', .24], ['main-east', at(L.center + 25, L.north + 200), 41], ['main-west', at(L.east - 200, L.south - 25), 41]],
+  4: [['town', .45], ['main-east', .9], ['main-west', .02], ['town', .7]],
+  5: [['signal-oncoming', 0], ['town', .12]],
+  // 东入口的车先后经过南入口，玩家到达时需要让行；随后留出明显间隙。
+  6: [['town', at(L.center + 185, L.middle + 25)], ['main-west', at(L.center + 520, L.middle + 25)],
+    ['lower-west', at(L.west - 25, L.middle + 200)], ['lower-east', .26]],
+  // STOP 有双向主路车；环岛来车按信号放行后到达北入口的时间错开。
+  7: [['west-main', at(L.west + 300, L.north + 25), 41], ['lower-west', at(L.west - 25, L.middle + 290)], ['town', .24],
+    ['lower-east', .26], ['signal-oncoming', at(L.center + 25, L.north + 150)], ['west-main', at(L.center - 40, L.north + 25), 41]],
+  8: [['town', .24], ['main-east', .9], ['main-west', .02], ['lower-east', .26], ['lower-west', .54], ['signal-oncoming', .68],
+    ['west-main', at(L.west + 375, L.north + 25), 41]]
+};
+
+function routeProgress(route, place) {
+  if (typeof place === 'number') return route.length * place;
+  const nearest = route.points.reduce((best, point, index) => distance(point, place) < distance(route.points[best], place) ? index : best, 0);
+  return route.lengths[nearest];
+}
+
 export function createNpcs(levelId, density, region) {
   const complex = levelId === 4 || levelId === 8;
   const routes = npcRoutes(region, complex);
-  const entries = levelId === 2 || levelId === 3 ? [[0, .24]]
-    : levelId === 4 ? [[0, .45], [3, .9], [4, .02], [0, .7]]
-      : levelId === 5 ? [[5, 0], [0, .12]]
-        : levelId === 8 ? [[0, .24], [3, .9], [4, .02], [1, .26], [2, .54], [5, .68]]
-          : [[0, .24], [1, .26], [2, .54], [5, .68]];
+  const entries = LEVEL_TRAFFIC[levelId] || DEFAULT_TRAFFIC;
   const spawned = [];
   const start = LEVELS.find(level => level.id === levelId).start;
-  return (density === 'low' ? entries.slice(0, 2) : entries).map(([routeIndex, offset], index) => {
-    const route = routes[routeIndex];
-    let progress = route.length * offset;
+  return (density === 'low' ? entries.slice(0, 2) : entries).map(([routeId, place, speed], index) => {
+    const route = routes.find(item => item.id === routeId);
+    let progress = routeProgress(route, place);
     // 初始分布随路段长度变化，避开环岛及玩家，车辆开始后不再重置位置。
     for (let attempt = 0; attempt < Math.ceil(route.length / 60); attempt++) {
       const point = sampleRoute(route, progress);
@@ -246,7 +286,7 @@ export function createNpcs(levelId, density, region) {
     }
     spawned.push(sampleRoute(route, progress));
     return { id: index, route, progress, ...sampleRoute(route, progress), speed: 0,
-      cruiseSpeed: 37 + index * 4, color: ['#d8e7cf', '#e2b482', '#b8cdb8', '#c4d1e0'][index],
+      cruiseSpeed: speed ?? 37 + index * 4, color: NPC_COLORS[index % NPC_COLORS.length],
       state: 'cruise', signal: null, clock: 0, stopTimer: 0, servedStop: null,
       giveTimer: 0, medianTimer: 0, servedGive: false, servedMedian: false, waiting: null };
   });
@@ -386,6 +426,7 @@ function blocked(npc, marker, others, player, delta, elapsed, region, pedestrian
 
 function upcomingSignal(npc) {
   if (npc.route.id === 'signal-oncoming' && npc.progress > npc.route.length - 123) return 'right';
+  if (npc.route.id === 'west-main' && npc.x < L.west - 60) return 'right';
   const plan = npc.route.roundabout;
   const ahead = (plan.entry - npc.progress + npc.route.length) % npc.route.length;
   if (ahead < Math.max(100, npc.cruiseSpeed * 3.2) || npc.progress >= plan.entry && npc.progress <= plan.exit + 55) {
@@ -399,6 +440,18 @@ function plannedMovement(npc, junction) {
   const movement = junctionMovement(npc, junction);
   const pass = npc.route.junctionPasses.find(item => item.junctionId === junction.id && npc.progress >= item.start - 160 && npc.progress <= item.end);
   return { ...movement, junctionId: junction.id, turn: pass?.turn || 'straight', heading: pass?.heading ?? movement.heading, path: pass?.path };
+}
+
+// 只为真正挡在前方路径上的玩家停车。玩家在支路线前等待或跟在车后时不能停，否则双方会一直互等（玩家没有倒挡）。
+function playerInPath(npc, next, player) {
+  if (!player || distance(next, player) > 80) return false;
+  if (distance(next, player) < 34 && distance(next, player) < distance(npc, player) - .01) return true;
+  const angle = player.angle ?? 0;
+  const body = [8, -8].map(offset => ({ x: player.x + Math.sin(angle) * offset, y: player.y - Math.cos(angle) * offset }));
+  return [10, 20, 30].some(ahead => {
+    const point = sampleRoute(npc.route, npc.progress + ahead);
+    return body.some(part => distance(point, part) < 25);
+  });
 }
 
 export function updateNpcs(npcs, delta, elapsed, region, player, pedestrians = []) {
@@ -429,14 +482,15 @@ export function updateNpcs(npcs, delta, elapsed, region, player, pedestrians = [
     if (npc.roundExitReservation && (npc.progress > ringPlan.exit + 45 || npc.progress < ringPlan.entry - 10)) npc.roundExitReservation = false;
     const marker = nextMarker(npc);
     const mustWait = marker && marker.ahead < 70 && blocked(npc, marker, npcs, player, delta, elapsed, region, pedestrians);
-    const cruise = distance(npc, WORLD.roundabout) < WORLD.roundabout.outer + 65 ? Math.min(28, npc.cruiseSpeed) : npc.route.id === 'signal-oncoming' && npc.y < L.north - 35 ? Math.min(15, npc.cruiseSpeed) : npc.cruiseSpeed;
+    const cruise = distance(npc, WORLD.roundabout) < WORLD.roundabout.outer + 65 ? Math.min(28, npc.cruiseSpeed) : npc.route.id === 'signal-oncoming' && npc.y < L.north - 35
+      || npc.route.id === 'west-main' && npc.x < WEST_MAIN_TURN_X + 5 ? Math.min(15, npc.cruiseSpeed) : npc.cruiseSpeed;
     const targetSpeed = mustWait ? Math.min(npc.cruiseSpeed, Math.max(0, marker.ahead - 3) * 1.8) : cruise;
     npc.speed = clamp(npc.speed + clamp(targetSpeed - npc.speed, -90 * delta, 55 * delta), 0, npc.cruiseSpeed);
     if (mustWait && marker.ahead < 3.1 && npc.speed < .2) npc.speed = 0;
     let step = npc.speed * delta;
     if (mustWait) step = Math.min(step, Math.max(0, marker.ahead - 3));
     const next = sampleRoute(npc.route, npc.progress + step);
-    const nearPlayer = player && distance(next, player) < 43;
+    const nearPlayer = playerInPath(npc, next, player);
     const nearNpc = npcs.some(other => other !== npc && distance(next, other) < 34
       && distance(next, other) < distance(npc, other) - .01);
     if (nearPlayer || nearNpc) {

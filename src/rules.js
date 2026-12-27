@@ -243,6 +243,8 @@ export function junctionConflict(car, junction, others, region, movement = junct
     const opposite = Math.abs(relative) > 2.6;
     const otherMinor = (['stop-t', 'give-t'].includes(junction.id) && Math.abs(Math.cos(next.heading)) > .7)
       || junction.id === 'east-middle' && Math.abs(Math.sin(next.heading)) > .7;
+    // 支路左转只汇入近侧车道，从左侧驶来的主路车走远侧车道，轨迹不相交。
+    if (ownMinor && own.turn === 'left' && !opposite && relative > 0) return false;
     if (ownMinor !== otherMinor) return ownMinor;
     if (opposite) return own.turn === 'right' && next.turn !== 'right';
     if (r < 55) return true;

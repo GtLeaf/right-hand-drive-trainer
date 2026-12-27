@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BRIDGE, COMPLEX_T, CONTROL_POINTS, LEVELS, REGIONS, SIGNAL_APPROACHES, WORLD } from '../src/data.js';
+import { BRIDGE, COMPLEX_T, CONTROL_POINTS, JUNCTIONS, LAYOUT as L, LEVELS, REGIONS, SIGNAL_APPROACHES, WORLD } from '../src/data.js';
 import { createNpcs, npcRoutes, sampleRoute, updateNpcs } from '../src/npc.js';
-import { crossesControl, crossesFront, distance, inBridgeCorridor, inComplexMedian, isOnRoad, wrongSide, signalForApproach } from '../src/rules.js';
+import { crossesControl, crossesFront, distance, inBridgeCorridor, inComplexMedian, isOnRoad, junctionConflict, movementSignal, roundaboutConflict, wrongSide, signalForApproach } from '../src/rules.js';
 
 test('窄桥同时到达时优先端先行，预留覆盖引道且双方最终通过', () => {
   for (const reverse of [false, true]) {
@@ -62,9 +62,9 @@ for (const region of Object.values(REGIONS)) {
     }
   });
 
-  test(`${region.code} 六条 NPC 路线沿道路闭合并进出环岛`, () => {
+  test(`${region.code} 七条 NPC 路线沿道路闭合并进出环岛`, () => {
     const routes = npcRoutes(region);
-    assert.equal(routes.length, 6);
+    assert.equal(routes.length, 7);
     for (const route of routes) {
       assert.ok(route.length > 900, route.id);
       assert.ok(route.markers.some(marker => marker.name === 'ring-exit'), route.id);
@@ -182,9 +182,9 @@ for (const region of Object.values(REGIONS)) {
 }
 
 for (const region of Object.values(REGIONS)) {
-  test(`${region.code} 扩展街区六辆车十分钟循环、主路双向通车且无互锁`, () => {
+  test(`${region.code} 扩展街区七辆车十分钟循环、主路双向通车且无互锁`, () => {
     const npcs = createNpcs(8, 'normal', region);
-    assert.equal(npcs.length, 6);
+    assert.equal(npcs.length, 7);
     const stationary = new Map(npcs.map(npc => [npc.id, 0]));
     const laps = new Map(npcs.map(npc => [npc.id, 0]));
     const seen = new Set();
@@ -201,7 +201,8 @@ for (const region of Object.values(REGIONS)) {
         for (const other of npcs.slice(index + 1)) assert.ok(distance(npc, other) >= 24, `collision: ${npc.id}/${other.id}`);
         for (const approach of SIGNAL_APPROACHES) {
           if (crossesFront(prior, npc, approach)) {
-            const light = signalForApproach(frame / 60, region, approach);
+            // 右转车看右转箭头：专用绿箭头亮起时，圆灯可以是红色。
+            const light = movementSignal(frame / 60, region, approach, npc.movement.turn);
             assert.ok(light === 'green' || light === 'amber' && npc.signalMemory?.stopOnAmber === false, 'unsafe signal crossing');
           }
         }
@@ -215,3 +216,70 @@ for (const region of Object.values(REGIONS)) {
     for (const count of laps.values()) assert.ok(count >= 2, 'route failed to circulate');
   });
 }
+
+const waiting = {
+  stopLeft: { x: L.west - 25, y: L.north + 72, angle: 0, speed: 0, signal: 'left' },
+  stopRight: { x: L.west - 25, y: L.north + 72, angle: 0, speed: 0, signal: 'right' },
+  giveRight: { x: L.branch + 25, y: L.middle - 70, angle: Math.PI, speed: 0, signal: 'right' },
+  roundSouth: { x: L.center - 24, y: L.middle + 188, angle: 0, speed: 0, signal: 'right' }
+};
+const junctionById = id => JUNCTIONS.find(item => item.id === id);
+const roundSouth = CONTROL_POINTS.find(item => item.id === 'round-south');
+
+for (const region of Object.values(REGIONS)) {
+  test(`${region.code} 让行关卡在玩家到达时有来车，随后留出可通过的间隙`, () => {
+    const cases = [
+      [2, waiting.stopLeft, npcs => junctionConflict(waiting.stopLeft, junctionById('stop-t'), npcs, region)],
+      [3, waiting.giveRight, npcs => junctionConflict(waiting.giveRight, junctionById('give-t'), npcs, region)],
+      [6, waiting.roundSouth, npcs => roundaboutConflict(waiting.roundSouth, roundSouth, npcs)],
+      [7, waiting.stopRight, npcs => junctionConflict(waiting.stopRight, junctionById('stop-t'), npcs, region)],
+      [8, waiting.stopLeft, npcs => junctionConflict(waiting.stopLeft, junctionById('stop-t'), npcs, region)],
+      [8, waiting.stopRight, npcs => junctionConflict(waiting.stopRight, junctionById('stop-t'), npcs, region)]
+    ];
+    // 自由小镇的低密度只有两辆车，不要求 STOP 路口一定有来车。
+    for (const [level, player, conflict] of cases) for (const density of level === 8 ? ['normal'] : ['low', 'normal']) {
+      const npcs = createNpcs(level, density, region);
+      let busy = 0, clear = 0, longestClear = 0;
+      for (let frame = 0; frame < 40 * 60; frame++) {
+        updateNpcs(npcs, 1 / 60, frame / 60, region, player);
+        if (conflict(npcs)) { if (frame < 12 * 60) busy += 1; clear = 0; } else longestClear = Math.max(longestClear, clear += 1);
+      }
+      assert.ok(busy > 3 * 60, `level ${level} ${density}: 开始 12 秒内应有至少 3 秒需要让行`);
+      assert.ok(longestClear > 5 * 60, `level ${level} ${density}: 应出现超过 5 秒的安全间隙`);
+    }
+  });
+}
+
+test('支路左转只让近侧车道来车，右转要让双向来车', () => {
+  const car = (x, y, angle) => ({ x: L.west + x, y: L.north + y, angle, speed: 40, signal: null });
+  const fromRight = car(90, 25, -Math.PI / 2), fromLeft = car(-90, -25, Math.PI / 2);
+  const conflict = (player, other) => junctionConflict(player, junctionById('stop-t'), [other], REGIONS.nz);
+  assert.equal(conflict(waiting.stopLeft, fromRight), true);
+  assert.equal(conflict(waiting.stopLeft, fromLeft), false);
+  assert.equal(conflict(waiting.stopRight, fromRight), true);
+  assert.equal(conflict(waiting.stopRight, fromLeft), true);
+});
+
+test('主路车经过线前等待的玩家时不停车，玩家跟车或占道时不互锁', () => {
+  const drive = (place, player, seconds, move = () => {}) => {
+    const npc = createNpcs(2, 'normal', REGIONS.nz).find(item => item.route.id === 'west-main');
+    npc.progress = npc.route.lengths[npc.route.points.findIndex(point => distance(point, place) < 9)];
+    Object.assign(npc, sampleRoute(npc.route, npc.progress), { speed: 0 });
+    const start = npc.progress;
+    for (let frame = 0; frame < seconds * 60; frame++) { move(npc); updateNpcs([npc], 1 / 60, frame / 60, REGIONS.nz, player); }
+    return { npc, travelled: npc.progress - start };
+  };
+  const place = { x: L.west + 120, y: L.north + 25 };
+  // 车头在线前或略微过线时，主路车都应正常驶过。
+  for (const y of [L.north + 72, L.north + 66]) {
+    assert.ok(drive(place, { ...waiting.stopLeft, y }, 5).npc.x < L.west - 40, `等待位置 ${y}`);
+  }
+  // 玩家贴在后方时前车应继续行驶。
+  const follower = { x: L.west + 160, y: L.north + 25, angle: -Math.PI / 2, speed: 0 };
+  assert.ok(drive(place, follower, 3).travelled > 80);
+  // 玩家停在车道中央时必须停住，且不接触车身。
+  const blocker = { x: L.west, y: L.north + 25, angle: -Math.PI / 2, speed: 0 };
+  const stopped = drive(place, blocker, 8).npc;
+  assert.equal(stopped.speed, 0);
+  assert.ok(distance(stopped, blocker) > 40);
+});

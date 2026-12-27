@@ -88,15 +88,15 @@ try {
   });
   const drawnCars = () => page.evaluate(() => document.querySelector('#game-canvas').getContext('2d').carDraws);
   await page.waitForTimeout(80);
-  assert.equal(await drawnCars(), 7);
+  assert.equal(await drawnCars(), 8);
   await page.locator('#density-button').click();
   assert.equal(await page.locator('#density-button').innerText(), '车流：低（重开生效）');
   await page.waitForTimeout(80);
-  assert.equal(await drawnCars(), 7);
+  assert.equal(await drawnCars(), 8);
   await page.locator('#density-button').click();
   assert.equal(await page.locator('#density-button').innerText(), '车流：标准（重开生效）');
   await page.waitForTimeout(80);
-  assert.equal(await drawnCars(), 7);
+  assert.equal(await drawnCars(), 8);
   await page.locator('#density-button').click();
   await page.locator('#restart-button').click();
   assert.equal(await page.locator('#density-button').innerText(), '车流：低');
@@ -112,7 +112,7 @@ try {
   await page.locator('#restart-button').click();
   assert.equal(await page.locator('#density-button').innerText(), '车流：标准');
   await page.waitForTimeout(80);
-  assert.equal(await drawnCars(), 7);
+  assert.equal(await drawnCars(), 8);
   await page.locator('#mini-toggle').click();
   assert.equal(await page.locator('#mini-map').isVisible(), false);
   await page.locator('#mini-toggle').click();
