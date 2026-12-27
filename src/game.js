@@ -26,6 +26,8 @@ let lastFrame = 0;
 let dialogPrimary = () => {};
 let dialogSecondary = () => {};
 let topbarCollapsed = false;
+// 车流选择跨关卡保留，不随返回首页时清空的 game 一起丢失。
+let density = 'normal';
 
 function readProgress() {
   try {
@@ -93,12 +95,11 @@ function showHome() {
 function startLevel(id) {
   const level = LEVELS.find(item => item.id === id);
   if (!level || (level.free ? progress[regionKey] < TEACHING_LEVEL_COUNT : id > progress[regionKey] + 1)) return;
-  const density = game?.density || 'normal';
   game = {
     level, region: REGIONS[regionKey], car: { ...level.start, speed: 0, signal: null, signalSince: 0 },
     input: { steer: 0, throttle: false, brake: false }, npcs: createNpcs(id, density, REGIONS[regionKey]),
     pedestrians: createPedestrians(), stopState: {}, signalMemory: {}, roundaboutState: {},
-    density, elapsed: 0, checkpoint: 0, violations: [], lastViolation: new Map(),
+    elapsed: 0, checkpoint: 0, violations: [], lastViolation: new Map(),
     paused: false, offRoadTime: 0, wrongSideTime: 0, fastTime: 0,
     toastUntil: 0, turnEntry: null, completed: false, complexStage: level.scenario === 'complex-t' || level.free ? 'approach' : null,
     complexMedianDwell: 0, complexMedianReady: false
@@ -558,8 +559,8 @@ function bindPage() {
   });
   elements['density-button'].addEventListener('click', () => {
     if (!game) return;
-    game.density = game.density === 'normal' ? 'low' : 'normal';
-    elements['density-button'].textContent = `车流：${game.density === 'low' ? '低' : '标准'}（重开生效）`;
+    density = density === 'normal' ? 'low' : 'normal';
+    elements['density-button'].textContent = `车流：${density === 'low' ? '低' : '标准'}（重开生效）`;
   });
   window.addEventListener('resize', resizeCanvas);
 }

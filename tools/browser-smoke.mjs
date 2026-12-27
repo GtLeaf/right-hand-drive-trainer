@@ -102,6 +102,12 @@ try {
   assert.equal(await page.locator('#density-button').innerText(), '车流：低');
   await page.waitForTimeout(80);
   assert.equal(await drawnCars(), 3);
+  // 返回关卡列表再进入，车流选择应保留。
+  await page.locator('#back-button').click();
+  await page.locator('[data-level="8"]').click();
+  assert.equal(await page.locator('#density-button').innerText(), '车流：低', '返回首页后保留车流选择');
+  await page.waitForTimeout(80);
+  assert.equal(await drawnCars(), 3);
   await page.locator('#density-button').click();
   await page.locator('#restart-button').click();
   assert.equal(await page.locator('#density-button').innerText(), '车流：标准');

@@ -102,24 +102,24 @@ function complexRoadPolygons() {
 export const COMPLEX_ROAD_POLYGONS = complexRoadPolygons();
 
 export const SIGNAL_APPROACHES = [
-  { id: 'northbound', axis: 'y', direction: -1, position: L.north + 50, laneMin: L.center - 47, laneMax: L.center - 1, laneAxis: 'x', lightX: L.center - 80, lightY: L.north + 82, heading: 0, name: '北向' },
-  { id: 'southbound', axis: 'y', direction: 1, position: L.north - 50, laneMin: L.center + 1, laneMax: L.center + 47, laneAxis: 'x', lightX: L.center + 80, lightY: L.north - 82, heading: Math.PI, name: '南向' },
-  { id: 'eastbound', axis: 'x', direction: 1, position: L.center - 50, laneMin: L.north - 47, laneMax: L.north - 1, laneAxis: 'y', lightX: L.center - 82, lightY: L.north - 80, heading: Math.PI / 2, name: '东向' },
-  { id: 'westbound', axis: 'x', direction: -1, position: L.center + 50, laneMin: L.north + 1, laneMax: L.north + 47, laneAxis: 'y', lightX: L.center + 82, lightY: L.north + 80, heading: -Math.PI / 2, name: '西向' }
+  { id: 'northbound', axis: 'y', direction: -1, position: L.north + 50, laneMin: L.center - 47, laneMax: L.center - 1, laneAxis: 'x', heading: 0, name: '北向' },
+  { id: 'southbound', axis: 'y', direction: 1, position: L.north - 50, laneMin: L.center + 1, laneMax: L.center + 47, laneAxis: 'x', heading: Math.PI, name: '南向' },
+  { id: 'eastbound', axis: 'x', direction: 1, position: L.center - 50, laneMin: L.north - 47, laneMax: L.north - 1, laneAxis: 'y', heading: Math.PI / 2, name: '东向' },
+  { id: 'westbound', axis: 'x', direction: -1, position: L.center + 50, laneMin: L.north + 1, laneMax: L.north + 47, laneAxis: 'y', heading: -Math.PI / 2, name: '西向' }
 ];
 
 
 // 近端主灯与远端重复灯归属于同一进口；位置不参与玩家和 NPC 的路权判断。
+// x/y 为灯面中心，poleX/poleY 为立杆；近端灯面前缘贴着停止线，两类立杆分开，避免相邻进口的灯叠成一个图形。
 export const SIGNAL_HEADS = SIGNAL_APPROACHES.flatMap(approach => {
-  const forward = { x: Math.sin(approach.heading), y: -Math.cos(approach.heading) };
-  const right = { x: Math.cos(approach.heading), y: Math.sin(approach.heading) };
+  const at = (ahead, left) => ({
+    x: Math.round(L.center + Math.sin(approach.heading) * ahead - Math.cos(approach.heading) * left),
+    y: Math.round(L.north - Math.cos(approach.heading) * ahead - Math.sin(approach.heading) * left)
+  });
+  const head = (kind, face, pole) => ({ approachId: approach.id, kind, ...face, poleX: pole.x, poleY: pole.y });
   return [
-    { approachId: approach.id, kind: 'primary', x: approach.lightX, y: approach.lightY },
-    { approachId: approach.id, kind: 'repeater',
-      x: L.center + forward.x * 78 - right.x * 25,
-      y: L.north + forward.y * 78 - right.y * 25,
-      poleX: L.center + forward.x * 78 - right.x * 82,
-      poleY: L.north + forward.y * 78 - right.y * 82 }
+    head('primary', at(-72, 69), at(-56, 60)),
+    head('repeater', at(96, 25), at(96, 64))
   ];
 });
 

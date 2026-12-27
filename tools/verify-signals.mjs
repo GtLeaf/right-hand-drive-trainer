@@ -10,23 +10,27 @@ try {
   });
   await context.route('**/src/game.js', async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, body: `${await response.text()}\nwindow.signalTest = { startLevel, render, renderMiniMap, get game() { return game; } };` });
+    await route.fulfill({ response, body: `${await response.text()}\nwindow.signalTest = { startLevel, checkTurning, render, renderMiniMap, get game() { return game; } };` });
   });
   await context.route('**/src/render.js', async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, body: `${await response.text()}\nwindow.drawSignalTest = drawLights;` });
+    await route.fulfill({ response, body: `${await response.text()}\nwindow.drawSignalTest = drawLights; window.signalStyle = { face: SIGNAL_FACE, colors: SIGNAL_COLORS };` });
   });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.goto('http://localhost:5173/');
   const checks = await page.evaluate(async () => {
-    const { SIGNAL_APPROACHES, SIGNAL_HEADS, REGIONS } = await import('/src/data.js');
-    const { signalForApproach, rightArrowState, signalMustStop, signalApproachForCar } = await import('/src/rules.js');
+    const { LAYOUT, SIGNAL_APPROACHES, SIGNAL_HEADS, REGIONS } = await import('/src/data.js');
+    const { signalForApproach, rightArrowState, signalMustStop, signalApproachForCar, visibleSignalApproach } = await import('/src/rules.js');
     const canvas = document.createElement('canvas');
     canvas.width = 1600; canvas.height = 1200;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const colors = { red: '240,117,91', amber: '246,195,91', green: '124,206,132' };
+    const { face, colors: palette } = window.signalStyle;
+    const rgb = hex => [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16)).join(',');
+    const colors = Object.fromEntries(Object.entries(palette).map(([name, value]) => [name, rgb(value.on)]));
+    const lampX = region => region.code === 'NZ' ? face.arrowLampX : 0;
+    const lampY = index => (index - 1) * face.lampGap;
     const active = new Set(Object.values(colors));
     const pixel = (head, approach, x, y) => {
       const px = head.x + x * Math.cos(approach.heading) - y * Math.sin(approach.heading);
@@ -53,12 +57,12 @@ try {
           for (const head of SIGNAL_HEADS) {
             const owner = SIGNAL_APPROACHES.find(item => item.id === head.approachId);
             for (const [index, color] of ['red', 'amber', 'green'].entries()) {
-              const circleLit = active.has(pixel(head, owner, region.code === 'NZ' ? -10 : 0, index * 14 - 14));
+              const circleLit = active.has(pixel(head, owner, lampX(region), lampY(index)));
               const own = head.approachId === approach.id;
               const wanted = own && (circleState === color || circleState === 'redAmber' && color !== 'green');
               expect(circleLit === wanted, `${region.code}/${approach.id}/${time}/${head.approachId}/${head.kind}: 圆灯 ${color}`);
               if (region.code === 'NZ') {
-                const arrowLit = active.has(pixel(head, owner, 9, index * 14 - 14));
+                const arrowLit = active.has(pixel(head, owner, face.arrowX, lampY(index)));
                 expect(arrowLit === (own && arrowState === color), `${approach.id}/${time}/${head.kind}: 箭头 ${color}`);
               }
             }
@@ -68,17 +72,48 @@ try {
             expect(signalMustStop(viewer, approach, time, region, turn, {}) === (movement !== 'green'), '静止车辆判定与显示灯色一致');
           }
         }
-        // 在线前停稳时，近端灯可能已在身后，但远端灯必须继续亮给本车看。
+        // 在线前停稳时，近端灯和远端灯都必须继续亮给本车看。
         viewer[approach.axis] = approach.position - approach.direction * 20;
         const greenTime = approach.axis === 'y' ? 4 : 16;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         window.drawSignalTest(ctx, greenTime, region, viewer);
-        expect(pixel(repeater, approach, region.code === 'NZ' ? -10 : 0, 14) === colors.green, '停止线前能看清远端绿灯');
+        for (const head of heads) expect(pixel(head, approach, lampX(region), lampY(2)) === colors.green, `停止线前能看清绿灯：${head.kind}`);
         viewer[approach.axis] = repeater[approach.axis] + approach.direction * 30;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         window.drawSignalTest(ctx, greenTime, region, viewer);
-        for (const head of heads) expect(!active.has(pixel(head, approach, region.code === 'NZ' ? -10 : 0, 14)), '驶过灯杆后不从背面看见绿灯');
+        for (const head of heads) expect(!active.has(pixel(head, approach, lampX(region), lampY(2))), '驶过灯杆后不从背面看见绿灯');
         checks.push(`${region.code} ${approach.id}: 全周期灯色、重复灯同步、其他进口遮蔽、停车及驶出视角`);
+      }
+    }
+    // 用游戏自身的路口跟踪走完三种行驶：从接近到驶出只亮驶入进口的灯，转弯途中不出现横向道路的灯色。
+    for (const approach of SIGNAL_APPROACHES) {
+      for (const [turn, sweep] of [['straight', 0], ['left', -Math.PI / 2], ['right', Math.PI / 2]]) {
+        window.signalTest.startLevel(8);
+        const game = window.signalTest.game, car = game.car;
+        game.npcs = []; game.pedestrians = [];
+        const lane = (approach.laneMin + approach.laneMax) / 2, radius = turn === 'left' ? 25 : 73;
+        const start = approach.position - approach.direction * 180;
+        Object.assign(car, { [approach.axis]: start, [approach.laneAxis]: lane, angle: approach.heading, speed: 40,
+          signal: turn === 'straight' ? null : turn, signalSince: -10 });
+        // 先直行 180 到停止线，再沿圆弧转入目标车道（左转半径 25、右转半径 73），最后驶离路口。
+        const lead = { straight: 230, left: 180, right: 182 }[turn], arc = Math.abs(sweep) * radius;
+        let left = false, turnedInside = 0;
+        for (let travelled = 0; travelled < lead + arc + 90; travelled += 1) {
+          const previous = { ...car };
+          if (travelled >= lead && travelled < lead + arc) car.angle += sweep / arc;
+          car.x += Math.sin(car.angle); car.y -= Math.cos(car.angle);
+          game.elapsed += 1 / 40;
+          window.signalTest.checkTurning(previous);
+          const shown = visibleSignalApproach(car, game.turnEntry);
+          if (shown !== approach) left = true;
+          expect(left ? !shown : shown === approach, `${approach.id}/${turn}/${travelled}: 误亮 ${shown?.id}`);
+          const centre = Math.hypot(car.x - LAYOUT.center, car.y - LAYOUT.north);
+          expect(!left || centre > 70, `${approach.id}/${turn}: 灯面在路口内提前熄灭`);
+          if (Math.abs(Math.sin(car.angle - approach.heading)) > .5 && shown === approach) turnedInside += 1;
+        }
+        expect(left, `${approach.id}/${turn}: 驶出后灯面应收起`);
+        expect(turn === 'straight' || turnedInside > 10, `${approach.id}/${turn}: 转弯途中应保持本进口灯色`);
+        checks.push(`${approach.id} ${turn}: 接近至驶出只显示本进口灯色`);
       }
     }
     return checks;

@@ -38,6 +38,15 @@ export function signalApproachForCar(car) {
   });
 }
 
+// 画面只亮玩家所属进口的灯：驶入路口后沿用驶入时的进口，转弯途中不会误读横向道路的灯色。
+export function visibleSignalApproach(car, turnEntry) {
+  if (turnEntry?.point.id === 'signal') {
+    return SIGNAL_APPROACHES.find(approach => Math.cos(turnEntry.angle - approach.heading) > .9);
+  }
+  return SIGNAL_APPROACHES.find(approach => Math.cos(car.angle - approach.heading) > .75
+    && (approach.position - car[approach.axis]) * approach.direction > -8);
+}
+
 export function pointInPolygon(position, points) {
   let inside = false;
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {

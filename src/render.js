@@ -1,6 +1,6 @@
 import { ROUND_ARMS, ROUND_ROAD_POLYGONS, roundPoint, roundApproach } from './roundabout.js';
 import { BRIDGE, BRIDGE_ROAD_POLYGON, COMPLEX_ROAD_POLYGONS, COMPLEX_T, CONTROL_POINTS, CROSSING, JUNCTIONS, LANDMARKS, ROADS, SIGNAL_APPROACHES, SIGNAL_HEADS, WORLD } from './data.js';
-import { signalForApproach, rightArrowState } from './rules.js';
+import { signalForApproach, rightArrowState, visibleSignalApproach } from './rules.js';
 
 const COLORS = {
   grass: '#6f956c', grassDark: '#62865f', asphalt: '#506065', edge: '#d6d6ba',
@@ -564,86 +564,81 @@ function drawCrossing(context) {
   for (let stripe = 0; stripe < 6; stripe += 1) context.fillRect(CROSSING.x + stripe * 10, CROSSING.y - 45, 6, 90);
 }
 
-function signalHeadView(head, approach, viewer) {
-  // 俯视教学按驾驶朝向呈现灯面；越过灯杆后不能从背面继续看到放行灯色。
-  const alignment = Math.cos(viewer.angle - approach.heading);
-  const ahead = (head.x - viewer.x) * Math.sin(approach.heading)
-    - (head.y - viewer.y) * Math.cos(approach.heading);
-  if (Math.abs(alignment) <= .5) return 'side';
-  if (ahead < -4 || alignment < -.5) return 'back';
-  return 'front';
+// 灯面尺寸以地图单位计，须明显小于一条车道（47），避免看起来像停在路上的车。
+const SIGNAL_FACE = { height: 38, lampRadius: 4.5, lampGap: 11, arrowLampX: -8, arrowX: 8, arrowWidth: 32, plainWidth: 17 };
+const SIGNAL_COLORS = {
+  red: { on: '#ff4d3d', off: '#46302d', glow: '#ff4d3d55' },
+  amber: { on: '#ffc02e', off: '#443b29', glow: '#ffc02e55' },
+  green: { on: '#3fe184', off: '#263f35', glow: '#3fe18455' }
+};
+
+function drawSignalLamps(context, region, state, arrowState) {
+  const face = SIGNAL_FACE, hasArrow = region.code === 'NZ';
+  const width = hasArrow ? face.arrowWidth : face.plainWidth;
+  context.fillStyle = '#12211f';
+  context.beginPath();
+  context.roundRect(-width / 2, -face.height / 2, width, face.height, 4);
+  context.fill();
+  context.strokeStyle = '#e6e4cb';
+  context.lineWidth = 1.2;
+  context.stroke();
+  const lampX = hasArrow ? face.arrowLampX : 0;
+  for (const [index, color] of ['red', 'amber', 'green'].entries()) {
+    const y = (index - 1) * face.lampGap, palette = SIGNAL_COLORS[color];
+    const lit = state === color || state === 'redAmber' && color !== 'green';
+    if (lit) circle(context, lampX, y, face.lampRadius + 1.8, palette.glow);
+    circle(context, lampX, y, face.lampRadius, lit ? palette.on : palette.off);
+    if (!hasArrow) continue;
+    context.strokeStyle = arrowState === color ? palette.on : '#2c3b38';
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(face.arrowX - 5, y); context.lineTo(face.arrowX + 5, y);
+    context.moveTo(face.arrowX + 1, y - 4); context.lineTo(face.arrowX + 5, y); context.lineTo(face.arrowX + 1, y + 4);
+    context.stroke();
+  }
 }
 
-function drawSignalHead(context, head, approach, region, state, arrowState, viewer) {
-  const view = signalHeadView(head, approach, viewer);
-  const hasArrow = region.code === 'NZ';
-  const width = hasArrow ? 44 : 24;
-  context.save();
-  context.translate(head.x, head.y);
-  context.rotate(approach.heading);
+function drawSignalHousing(context, region) {
+  // 其他进口的灯只画俯视灯箱：横向宽、沿行车方向薄，不显示灯色，也不会像路上的障碍物。
+  const width = region.code === 'NZ' ? 20 : 12;
+  context.fillStyle = '#2b3f3a';
+  context.fillRect(-width / 2, -3, width, 6);
   context.fillStyle = '#87968c';
-  context.fillRect(-2, 20, 4, 11);
-  if (view === 'side') {
-    context.fillStyle = '#364944';
-    context.fillRect(-4, -23, 8, 46);
-    context.fillStyle = '#98a498';
-    context.fillRect(-4, -20, 2, 40);
-  } else {
-    context.fillStyle = view === 'front' ? '#1b3634' : '#4a5b53';
+  context.fillRect(-width / 2, 3, width, 1.5);
+}
+
+function drawSignalHead(context, head, approach, region, lamps, viewer) {
+  const overhead = head.kind === 'repeater';
+  // 近端灯只有点亮时才展开灯面，其余时候灯箱就在立杆上。
+  const x = lamps || overhead ? head.x : head.poleX, y = lamps || overhead ? head.y : head.poleY;
+  context.save();
+  // 本车从悬臂灯下方驶过时淡化灯具，不遮住车身。
+  if (overhead) context.globalAlpha = Math.max(.25, Math.min(1, (Math.hypot(x - viewer.x, y - viewer.y) - 24) / 28));
+  if (x !== head.poleX || y !== head.poleY) {
+    context.strokeStyle = '#344c46';
+    context.lineWidth = 3;
     context.beginPath();
-    context.roundRect(-width / 2, -24, width, 48, 3);
-    context.fill();
-    context.strokeStyle = view === 'front' ? '#d6d6ba' : '#87968c';
-    context.lineWidth = 1;
+    context.moveTo(head.poleX, head.poleY); context.lineTo(x, y);
     context.stroke();
-    if (view === 'back') {
-      // 背板只显示安装筋，不画熄灭的灯泡，避免被误认成故障灯。
-      context.strokeStyle = '#87968c';
-      context.beginPath();
-      context.moveTo(-width / 2 + 4, -15); context.lineTo(width / 2 - 4, -15);
-      context.moveTo(-width / 2 + 4, 15); context.lineTo(width / 2 - 4, 15);
-      context.stroke();
-    } else {
-      const circleX = hasArrow ? -10 : 0;
-      circle(context, circleX, -14, 5, state === 'red' || state === 'redAmber' ? '#f0755b' : '#70564a');
-      circle(context, circleX, 0, 5, state === 'amber' || state === 'redAmber' ? '#f6c35b' : '#6a644c');
-      circle(context, circleX, 14, 5, state === 'green' ? '#7cce84' : '#425d50');
-      if (hasArrow) {
-        context.fillStyle = '#506065';
-        context.fillRect(0, -20, 1, 40);
-        for (const [index, color] of ['red', 'amber', 'green'].entries()) {
-          const y = index * 14 - 14;
-          context.strokeStyle = arrowState === color ? { red: '#f0755b', amber: '#f6c35b', green: '#7cce84' }[color] : '#42504b';
-          context.lineWidth = 2;
-          context.beginPath();
-          context.moveTo(5, y); context.lineTo(17, y);
-          context.moveTo(12, y - 5); context.lineTo(17, y); context.lineTo(12, y + 5);
-          context.stroke();
-        }
-      }
-    }
   }
+  circle(context, head.poleX, head.poleY, 3.5, '#aab4a2');
+  context.translate(x, y);
+  context.rotate(approach.heading);
+  if (lamps) drawSignalLamps(context, region, lamps.state, lamps.arrowState);
+  else drawSignalHousing(context, region);
   context.restore();
 }
 
-function drawLights(context, time, region, viewer) {
-  // 先画悬臂支架，再画灯头，表明重复灯悬在车道上方。
-  for (const head of SIGNAL_HEADS.filter(item => item.kind === 'repeater')) {
-    context.strokeStyle = '#344c46';
-    context.lineWidth = 5;
-    context.beginPath();
-    context.moveTo(head.poleX, head.poleY); context.lineTo(head.x, head.y);
-    context.stroke();
-    context.strokeStyle = '#aab4a2';
-    context.lineWidth = 2;
-    context.stroke();
-    circle(context, head.poleX, head.poleY, 5, '#aab4a2');
-  }
-  for (const approach of SIGNAL_APPROACHES) {
-    const state = signalForApproach(time, region, approach);
-    const arrowState = rightArrowState(time, region, approach);
-    for (const head of SIGNAL_HEADS.filter(item => item.approachId === approach.id)) {
-      drawSignalHead(context, head, approach, region, state, arrowState, viewer);
+function drawLights(context, time, region, viewer, turnEntry) {
+  const active = visibleSignalApproach(viewer, turnEntry);
+  // 本进口的灯面最后画，不会被其他进口的支架压住。
+  for (const lit of [false, true]) {
+    for (const approach of SIGNAL_APPROACHES) {
+      if ((approach === active) !== lit) continue;
+      const lamps = lit ? { state: signalForApproach(time, region, approach), arrowState: rightArrowState(time, region, approach) } : null;
+      for (const head of SIGNAL_HEADS) {
+        if (head.approachId === approach.id) drawSignalHead(context, head, approach, region, lamps, viewer);
+      }
     }
   }
 }
@@ -743,7 +738,7 @@ export function render(context, game, width, height) {
   for (const npc of game.npcs) drawCar(context, npc, npc.color, game.elapsed, false, npc.state !== 'cruise');
   drawCar(context, game.car, COLORS.player, game.elapsed, true, game.input.brake);
   // 悬空灯头位于车辆上方，不能被远处同车道的 NPC 遮掉；停车线仍在地面层。
-  drawLights(context, game.elapsed, game.region, game.car);
+  drawLights(context, game.elapsed, game.region, game.car, game.turnEntry);
   context.restore();
   context.strokeStyle = '#ffffff33';
   context.lineWidth = 1;

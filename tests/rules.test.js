@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BRIDGE, COMPLEX_T, LAYOUT, LEVELS, REGIONS, ROUND_APPROACH, WORLD } from '../src/data.js';
-import { crossed, crossesControl, inComplexMedian, isOnRoad, lightState, signalApproachForCar, steeringStep, wrongSide } from '../src/rules.js';
-import { SIGNAL_APPROACHES } from '../src/data.js';
+import { crossed, crossesControl, inComplexMedian, isOnRoad, lightState, signalApproachForCar, steeringStep, visibleSignalApproach, wrongSide } from '../src/rules.js';
+import { JUNCTIONS, SIGNAL_APPROACHES, SIGNAL_HEADS } from '../src/data.js';
 const L = LAYOUT;
 const t = COMPLEX_T;
 
@@ -153,4 +153,31 @@ test('新增东侧连接道路上下贯通，车辆可驶入原地图边界之�
   steeringStep(car, { throttle: true, brake: false, steer: 0 }, .1);
   assert.ok(car.x > 1350 && car.y > 880);
   assert.ok(isOnRoad(car, REGIONS.nz, true));
+});
+
+test('画面只亮本车进口的灯，转弯途中保持驶入时的进口', () => {
+  const signal = JUNCTIONS.find(item => item.id === 'signal');
+  for (const approach of SIGNAL_APPROACHES) {
+    const lane = (approach.laneMin + approach.laneMax) / 2;
+    const car = { [approach.axis]: approach.position - approach.direction * 200, [approach.laneAxis]: lane, angle: approach.heading };
+    assert.equal(visibleSignalApproach(car), approach);
+    // 停在线前（车头贴线）时近端灯仍然亮着。
+    assert.equal(visibleSignalApproach({ ...car, [approach.axis]: approach.position - approach.direction * 20 }), approach);
+    for (let turned = -Math.PI / 2; turned <= Math.PI / 2; turned += .1) {
+      const turning = { x: signal.x, y: signal.y, angle: approach.heading + turned };
+      assert.equal(visibleSignalApproach(turning, { point: signal, angle: approach.heading }), approach);
+    }
+    assert.equal(visibleSignalApproach({ ...car, [approach.axis]: approach.position + approach.direction * 180 }), undefined);
+  }
+});
+
+test('信号灯立杆互不重叠，近端灯面不进入路面', () => {
+  const signal = JUNCTIONS.find(item => item.id === 'signal');
+  for (const head of SIGNAL_HEADS) {
+    for (const other of SIGNAL_HEADS.filter(item => item !== head)) {
+      assert.ok(Math.hypot(head.poleX - other.poleX, head.poleY - other.poleY) > 25, `${head.approachId}/${other.approachId}`);
+    }
+    assert.ok(Math.min(Math.abs(head.poleX - signal.x), Math.abs(head.poleY - signal.y)) > 47, '立杆在路边');
+    if (head.kind === 'primary') assert.ok(Math.min(Math.abs(head.x - signal.x), Math.abs(head.y - signal.y)) - 19 > 47, '灯面在路边');
+  }
 });
