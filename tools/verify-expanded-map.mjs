@@ -21,7 +21,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('http://localhost:5173/');
   const summary = await page.evaluate(async () => {
-    const { WORLD, LAYOUT: L, COMPLEX_T: t, REGIONS } = await import('/src/data.js');
+    const { WORLD, LAYOUT: L, COMPLEX_T: t, REGIONS, BRIDGE } = await import('/src/data.js');
     const { drawGround, drawStopAndGiveWay, drawLights, drawCrossing, drawCar, renderMiniMap } = await import('/src/render.js');
     const { createNpcs } = await import('/src/npc.js');
     const canvas = document.createElement('canvas');
@@ -30,34 +30,37 @@ try {
     drawGround(ctx, REGIONS.nz, true);
     drawCrossing(ctx);
     drawStopAndGiveWay(ctx, REGIONS.nz, true);
-    drawLights(ctx, 0, REGIONS.nz);
+    drawLights(ctx, 0, REGIONS.nz, { x: L.center - 25, y: L.north + 120, angle: 0 });
     const npcs = createNpcs(8, 'normal', REGIONS.nz);
     for (const npc of npcs) drawCar(ctx, npc, npc.color, 0);
     ctx.fillStyle = '#173d34';
     ctx.textAlign = 'left';
     ctx.font = '600 24px "PingFang SC", sans-serif';
-    ctx.fillText('自由练习小镇 · 1600 × 1200', 80, 54);
+    ctx.fillText(`自由练习小镇 · ${WORLD.width} × ${WORLD.height}`, 80, 54);
     ctx.font = '500 18px "PingFang SC", sans-serif';
     for (const [text, x, y] of [['基础练习街区', 300, 380], ['环岛', L.center - 170, L.middle - 150],
-      ['复杂 T 字路口', t.x - 60, t.y + 120], ['窄桥', 380, L.south - 105], ['东侧连接道路', L.east - 195, 820]]) {
+      ['复杂 T 字路口', t.x - 60, t.y + 120], ['窄桥', (BRIDGE.from + BRIDGE.to) / 2 - 30, L.south - 105], ['东侧连接道路', L.east - 195, 820]]) {
       ctx.fillText(text, x, y);
     }
     const mini = document.createElement('canvas');
     mini.width = 320; mini.height = 240;
     const m = mini.getContext('2d');
     renderMiniMap(m, { level: { free: true }, region: REGIONS.nz, car: { x: 195, y: 660 } }, 320, 240);
-    const eastRoad = [...m.getImageData(L.east * .2, 800 * .2, 1, 1).data];
+    const scale = Math.min(mini.width / WORLD.width, mini.height / WORLD.height);
+    const eastRoad = [...m.getImageData((mini.width - WORLD.width * scale) / 2 + L.east * scale,
+      (mini.height - WORLD.height * scale) / 2 + (L.middle + 200) * scale, 1, 1).data];
     document.body.replaceChildren(canvas);
     document.body.style.cssText = 'margin:0;background:#6f956c';
-    canvas.style.cssText = 'display:block;width:1600px;height:1200px';
+    canvas.style.cssText = 'display:block;width:1600px;height:auto';
     return { width: WORLD.width, height: WORLD.height, ringToJunction: t.x - L.center,
       laneSelectionLength: t.giveWayY - t.branchFullFrom, eastRoad, npcs: npcs.length };
   });
   assert.deepEqual(summary.eastRoad, [169, 184, 168, 255]);
-  await page.screenshot({ path: 'tools/expanded-map-overview.png' });
+  await page.screenshot({ path: 'tools/expanded-map-overview.png', fullPage: true });
   for (const viewport of [{ width: 1280, height: 800 }, { width: 844, height: 390 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
     await page.reload();
+    await page.waitForTimeout(250);
     await page.locator('[data-level="8"]').click();
     await page.evaluate(async () => {
       const { COMPLEX_T: t } = await import('/src/data.js');

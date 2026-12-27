@@ -1,12 +1,14 @@
 // 地图锚点集中管理；扩大街区间距时保持车道、车辆和环岛的实际尺寸。
-export const LAYOUT = { west: 220, center: 600, branch: 1160, east: 1500, north: 190, middle: 600, south: 1030 };
+export const LAYOUT = { west: 220, center: 800, branch: 1560, east: 1900, north: 190, middle: 760, south: 1350 };
 const L = LAYOUT;
-export const WORLD = { width: 1600, height: 1200, roundabout: { x: L.center, y: L.middle, inner: 51, outer: 113 } };
+export const WORLD = { width: 2000, height: 1520, roundabout: { x: L.center, y: L.middle, inner: 60, outer: 152, divider: 106, innerLane: 83, outerLane: 129, giveDistance: 166 } };
+// 四向接近道路共用渐宽与完整双车道起点，关卡和 NPC 随布局一起移动。
+export const ROUND_APPROACH = { taper: 420, full: 250 };
 export const CROSSING = { x: 370, y: L.north, width: 56, halfRoad: 47 };
 
 export const ROADS = [
   { axis: 'v', center: L.west, from: L.north, to: L.south + 47, width: 94 },
-  { axis: 'v', center: L.center, from: 60, to: 1110, width: 94 },
+  { axis: 'v', center: L.center, from: 60, to: L.south + 80, width: 94 },
   { axis: 'v', center: L.branch, from: 90, to: L.middle, width: 94 },
   { axis: 'v', center: L.east, from: L.north - 47, to: L.south + 47, width: 94 },
   { axis: 'h', center: L.north, from: 80, to: L.east + 47, width: 94 },
@@ -20,7 +22,7 @@ export const JUNCTIONS = [
   { id: 'north-east', x: L.branch, y: L.north, type: 'cross', radius: 48 },
   { id: 'east-north', x: L.east, y: L.north, type: 'corner', radius: 48 },
   { id: 'west-middle', x: L.west, y: L.middle, type: 'cross', radius: 48 },
-  { id: 'roundabout', x: L.center, y: L.middle, type: 'roundabout', radius: 117 },
+  { id: 'roundabout', x: L.center, y: L.middle, type: 'roundabout', radius: 166 },
   { id: 'give-t', x: L.branch, y: L.middle, type: 't', radius: 48 },
   { id: 'east-middle', x: L.east, y: L.middle, type: 't', radius: 48 },
   { id: 'west-south', x: L.west, y: L.south, type: 'corner', radius: 48 },
@@ -28,11 +30,12 @@ export const JUNCTIONS = [
   { id: 'east-south', x: L.east, y: L.south, type: 'corner', radius: 48 }
 ];
 
+const bridgeCenter = (L.west + L.center) / 2;
 export const BRIDGE = {
-  from: 365, to: 455, taperWest: 318, taperEast: 502,
-  approachWest: 310, approachEast: 510, y: L.south, narrowWidth: 44,
-  signWest: { x: 328, y: L.south - 86, heading: Math.PI / 2, priority: false },
-  signEast: { x: 490, y: L.south + 88, heading: -Math.PI / 2, priority: true }
+  from: bridgeCenter - 45, to: bridgeCenter + 45, taperWest: bridgeCenter - 92, taperEast: bridgeCenter + 92,
+  approachWest: bridgeCenter - 100, approachEast: bridgeCenter + 100, y: L.south, narrowWidth: 44,
+  signWest: { x: bridgeCenter - 82, y: L.south - 86, heading: Math.PI / 2, priority: false },
+  signEast: { x: bridgeCenter + 80, y: L.south + 88, heading: -Math.PI / 2, priority: true }
 };
 
 export function bridgeHalfWidth(x) {
@@ -53,10 +56,10 @@ export const BRIDGE_ROAD_POLYGON = [
 // 主路两侧都接入街区；支路先渐宽，再留出完整的双入口选道段。
 export const COMPLEX_T = {
   x: L.branch, y: L.middle,
-  mainFrom: 820, mainFullFrom: 900, mainFullTo: 1400, mainTo: 1450, mainWidth: 164,
-  medianWidth: 44, medianFrom: 920, medianTo: 1400,
-  medianWestTip: L.branch - 98, turnBayFrom: L.branch + 60, turnBayTo: 1360,
-  branchFrom: 90, branchTaperFrom: 300, branchFullFrom: 370, branchTo: L.middle,
+  mainFrom: L.branch - 260, mainFullFrom: L.branch - 180, mainFullTo: L.branch + 240, mainTo: L.branch + 290, mainWidth: 164,
+  medianWidth: 44, medianFrom: L.branch - 160, medianTo: L.branch + 240,
+  medianWestTip: L.branch - 98, turnBayFrom: L.branch + 60, turnBayTo: L.branch + 200,
+  branchFrom: 90, branchTaperFrom: L.middle - 300, branchFullFrom: L.middle - 230, branchTo: L.middle,
   branchWidth: 144, branchWestEdge: L.branch - 72, branchEastEdge: L.branch + 72,
   branchDividerX: L.branch - 24, branchLaneDividerX: L.branch + 24,
   branchExitLane: L.branch - 48, branchRightLane: L.branch, branchLeftLane: L.branch + 48,
@@ -127,10 +130,12 @@ export const CONTROL_POINTS = [
   { id: 'complex-median', type: 'complex-median', x: COMPLEX_T.medianWaitX, y: COMPLEX_T.y, axis: 'x', direction: -1, laneMin: COMPLEX_T.y - COMPLEX_T.medianWidth / 2, laneMax: COMPLEX_T.y + COMPLEX_T.medianWidth / 2, laneAxis: 'y' },
   { id: 'bridge-west', type: 'bridge-give', x: BRIDGE.approachWest, y: BRIDGE.y - 25, axis: 'x', direction: 1, laneMin: BRIDGE.y - 47, laneMax: BRIDGE.y - 2, laneAxis: 'y' },
   { id: 'bridge-east', type: 'bridge-priority', x: BRIDGE.approachEast, y: BRIDGE.y + 25, axis: 'x', direction: -1, laneMin: BRIDGE.y + 2, laneMax: BRIDGE.y + 47, laneAxis: 'y' },
-  { id: 'round-south', type: 'round-give', x: L.center - 25, y: L.middle + 115, axis: 'y', direction: -1, laneMin: L.center - 47, laneMax: L.center - 1, laneAxis: 'x' },
-  { id: 'round-north', type: 'round-give', x: L.center + 25, y: L.middle - 115, axis: 'y', direction: 1, laneMin: L.center + 1, laneMax: L.center + 47, laneAxis: 'x' },
-  { id: 'round-west', type: 'round-give', x: L.center - 115, y: L.middle - 25, axis: 'x', direction: 1, laneMin: L.middle - 47, laneMax: L.middle - 1, laneAxis: 'y' },
-  { id: 'round-east', type: 'round-give', x: L.center + 115, y: L.middle + 25, axis: 'x', direction: -1, laneMin: L.middle + 1, laneMax: L.middle + 47, laneAxis: 'y' }
+  ...[
+    { id: 'round-north', arm: 0, axis: 'y', direction: 1, x: L.center + 48, y: L.middle - 166, laneMin: L.center + 2, laneMax: L.center + 94, laneAxis: 'x' },
+    { id: 'round-east', arm: Math.PI / 2, axis: 'x', direction: -1, x: L.center + 166, y: L.middle + 48, laneMin: L.middle + 2, laneMax: L.middle + 94, laneAxis: 'y' },
+    { id: 'round-south', arm: Math.PI, axis: 'y', direction: -1, x: L.center - 48, y: L.middle + 166, laneMin: L.center - 94, laneMax: L.center - 2, laneAxis: 'x' },
+    { id: 'round-west', arm: Math.PI * 1.5, axis: 'x', direction: 1, x: L.center - 166, y: L.middle - 48, laneMin: L.middle - 94, laneMax: L.middle - 2, laneAxis: 'y' }
+  ].map(control => ({ ...control, type: 'round-give' }))
 ];
 
 export const REGIONS = {
@@ -144,8 +149,8 @@ export const LEVELS = [
   { id: 3, title: 'T 型右转', subtitle: 'GIVE WAY · 等待安全间隙', hint: '在东侧 T 字口让行后右转', start: { x: L.branch + 25, y: L.middle - 240, angle: Math.PI }, checkpoints: [{ x: L.branch + 25, y: L.middle - 145 }, { x: L.branch + 25, y: L.middle - 20 }, { x: L.branch - 120, y: L.middle + 25 }] },
   { id: 4, scenario: 'complex-t', title: '复杂 T 字口', subtitle: 'GIVE WAY · Flush Median 两段式右转', hint: '先在让行线前观察，再分两段驶入中央等待区', start: { x: COMPLEX_T.branchRightLane, y: COMPLEX_T.branchFullFrom + 10, angle: Math.PI }, checkpoints: [{ x: COMPLEX_T.branchRightLane, y: COMPLEX_T.giveWayY - 20 }, { x: COMPLEX_T.medianWaitX, y: COMPLEX_T.y }, { x: COMPLEX_T.x - 120, y: COMPLEX_T.westboundLane }] },
   { id: 5, title: '信号十字路口', subtitle: '圆灯与右转箭头 · 让对向车辆', hint: '按灯号通行，先右转再左转', start: { x: L.center - 25, y: L.north + 180, angle: 0 }, checkpoints: [{ x: L.center - 25, y: L.north + 85 }, { x: L.center + 170, y: L.north - 25 }, { x: L.branch - 25, y: L.north - 68 }] },
-  { id: 6, title: '单车道环岛', subtitle: '入口让行 · 出口提前打左灯', hint: '提前打右灯，入口让行；通过前一出口后打左灯驶出', start: { x: L.center - 25, y: L.middle + 260, angle: 0 }, checkpoints: [{ x: L.center - 25, y: L.middle + 155 }, { x: L.center - 104, y: L.middle }, { x: L.center, y: L.middle - 104 }, { x: L.center + 160, y: L.middle - 25 }] },
-  { id: 7, title: '混合路线', subtitle: '把路口、信号灯、环岛连起来', hint: '跟随路标完成整段安全路线', start: { x: L.west - 25, y: L.north + 180, angle: 0 }, checkpoints: [{ x: L.west - 25, y: L.north + 120 }, { x: L.center - 170, y: L.north - 25 }, { x: L.center - 25, y: L.north - 25 }, { x: L.center + 25, y: L.middle - 155 }, { x: L.center - 104, y: L.middle }, { x: L.center, y: L.middle - 104 }, { x: L.center + 160, y: L.middle - 25 }] },
+  { id: 6, title: '双车道环岛', subtitle: '左道左转 · 右道直行／右转', hint: '按箭头选右道并提前打右灯；过前一出口后改打左灯，确认外侧安全再驶出', start: { x: L.center - 25, y: L.middle + ROUND_APPROACH.taper + 30, angle: 0 }, checkpoints: [{ x: L.center - 24, y: L.middle + ROUND_APPROACH.full }, { x: L.center - 83, y: L.middle }, { x: L.center, y: L.middle - 83 }, { x: L.center + 245, y: L.middle - 25 }] },
+  { id: 7, title: '混合路线', subtitle: '把路口、信号灯、环岛连起来', hint: '跟随路标完成整段安全路线', start: { x: L.west - 25, y: L.north + 180, angle: 0 }, checkpoints: [{ x: L.west - 25, y: L.north + 120 }, { x: L.center - 170, y: L.north - 25 }, { x: L.center - 25, y: L.north - 25 }, { x: L.center + 72, y: L.middle - ROUND_APPROACH.full }, { x: L.center + 110, y: L.middle - 70 }, { x: L.center + 245, y: L.middle - 25 }] },
   { id: 8, free: true, title: '自由练习小镇', subtitle: '不限时 · 自选路线 · 即时温和提示', hint: '自由选择道路，随时查看练习回顾', start: { x: L.west - 25, y: L.north + 470, angle: 0 }, checkpoints: [] }
 ];
 

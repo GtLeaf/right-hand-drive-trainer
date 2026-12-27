@@ -1,3 +1,4 @@
+import { ROUND_ARMS, ROUND_ROAD_POLYGONS, roundPoint, roundApproach } from './roundabout.js';
 import { BRIDGE, BRIDGE_ROAD_POLYGON, COMPLEX_ROAD_POLYGONS, COMPLEX_T, CONTROL_POINTS, CROSSING, JUNCTIONS, LANDMARKS, ROADS, SIGNAL_APPROACHES, SIGNAL_HEADS, WORLD } from './data.js';
 import { signalForApproach, rightArrowState } from './rules.js';
 
@@ -96,6 +97,10 @@ function drawCenterLines(context, region, complex = false) {
     if (complex && segment.axis === 'v' && segment.center === COMPLEX_T.x) {
       exclusions.push({ from: COMPLEX_T.branchTaperFrom, to: COMPLEX_T.branchTo });
     }
+    const ring = WORLD.roundabout;
+    const approachExtent = roundApproach().taper + 24;
+    if (segment.axis === 'v' && segment.center === ring.x) exclusions.push({ from: ring.y - approachExtent, to: ring.y + approachExtent });
+    if (segment.axis === 'h' && segment.center === ring.y) exclusions.push({ from: ring.x - approachExtent, to: ring.x + approachExtent });
     exclusions.sort((first, second) => first.from - second.from);
     let cursor = segment.from;
     for (const exclusion of exclusions) {
@@ -175,8 +180,8 @@ function drawRoundabout(context) {
   context.lineWidth = 4;
   for (let index = 0; index < 4; index += 1) {
     context.beginPath();
-    context.arc(x, y, outer + 2, -Math.PI / 2 + .42 + index * Math.PI / 2,
-      -Math.PI / 2 - .42 + (index + 1) * Math.PI / 2);
+    context.arc(x, y, outer + 2, -Math.PI / 2 + .685 + index * Math.PI / 2,
+      -Math.PI / 2 - .315 + (index + 1) * Math.PI / 2);
     context.stroke();
   }
   circle(context, x, y, inner, COLORS.island);
@@ -188,6 +193,35 @@ function drawRoundabout(context) {
   circle(context, x, y, 17, '#84a771');
   circle(context, x - 12, y + 6, 7, '#a0ba7c');
   circle(context, x + 16, y - 7, 6, '#a0ba7c');
+  for (const { arm } of ROUND_ARMS) {
+    const { taper, full } = roundApproach(arm);
+    const at = (outward, lateral) => roundPoint(arm, outward, lateral);
+    const move = p => context.moveTo(p.x, p.y), line = p => context.lineTo(p.x, p.y);
+    context.strokeStyle = COLORS.white; context.lineWidth = 2;
+    // 中线分隔双入口和单出口；虚线分隔两条同向入口车道。
+    context.beginPath(); move(at(taper + 24, 0)); line(at(WORLD.roundabout.giveDistance, 0)); context.stroke();
+    context.setLineDash([8, 8]);
+    context.beginPath(); move(at(full + 20, -48)); line(at(WORLD.roundabout.giveDistance, -48)); context.stroke();
+    // 外侧道的分界线顺接下一出口，不画会误导连续绕行的完整同心圆。
+    const startAngle = arm + .57, endAngle = arm + Math.PI / 2 - .5, r = WORLD.roundabout.divider;
+    const polar = a => ({ x: x + Math.sin(a) * r, y: y - Math.cos(a) * r });
+    const start = polar(startAngle), end = polar(endAngle);
+    context.beginPath(); move(at(WORLD.roundabout.giveDistance, -48));
+    const c1 = at(130, -48);
+    context.bezierCurveTo(c1.x, c1.y, start.x - Math.cos(startAngle) * 20, start.y - Math.sin(startAngle) * 20, start.x, start.y);
+    context.arc(x, y, r, startAngle - Math.PI / 2, endAngle - Math.PI / 2);
+    const exit = roundPoint(arm + Math.PI / 2, WORLD.roundabout.giveDistance, 0);
+    const c2 = roundPoint(arm + Math.PI / 2, 136, 0);
+    context.bezierCurveTo(end.x + Math.cos(endAngle) * 28, end.y + Math.sin(endAngle) * 28, c2.x, c2.y, exit.x, exit.y);
+    context.stroke(); context.setLineDash([]);
+    const arrowDistance = Math.min(full + 5, WORLD.roundabout.giveDistance + 39);
+    for (const [lateral, direction] of [[-72, 'left'], [-24, 'straight-right']]) {
+      const p = at(arrowDistance, lateral);
+      drawTurnLaneArrow(context, p.x, p.y, direction, arm + Math.PI, .65);
+    }
+    const sign = at(WORLD.roundabout.giveDistance + 12, -115);
+    giveWaySign(context, sign.x, sign.y, arm + Math.PI);
+  }
 }
 
 function drawGround(context, region, complex = false) {
@@ -201,7 +235,13 @@ function drawGround(context, region, complex = false) {
     const complexBranchRoad = complex && x > COMPLEX_T.x - COMPLEX_T.branchWidth / 2 - 23
       && x < COMPLEX_T.x + COMPLEX_T.branchWidth / 2 + 23
       && y > COMPLEX_T.branchFrom - 25 && y < COMPLEX_T.branchTo + 25;
-    const nearRoad = complexRoad || complexBranchRoad || ROADS.some(segment => segment.axis === 'v'
+    const nearRoundabout = Math.hypot(x - WORLD.roundabout.x, y - WORLD.roundabout.y) < WORLD.roundabout.outer + 25
+      || ROUND_ARMS.some(({ arm }) => {
+        const dx = x - WORLD.roundabout.x, dy = y - WORLD.roundabout.y;
+        const outward = dx * Math.sin(arm) - dy * Math.cos(arm), lateral = -dx * Math.cos(arm) - dy * Math.sin(arm);
+        return outward > 0 && outward < roundApproach(arm).taper && lateral > -120 && lateral < 70;
+      });
+    const nearRoad = nearRoundabout || complexRoad || complexBranchRoad || ROADS.some(segment => segment.axis === 'v'
       ? Math.abs(x - segment.center) < segment.width / 2 + 23 && y > segment.from - 25 && y < segment.to + 25
       : Math.abs(y - segment.center) < segment.width / 2 + 23 && x > segment.from - 25 && x < segment.to + 25);
     if (!nearRoad) {
@@ -216,6 +256,7 @@ function drawGround(context, region, complex = false) {
     path.rect(rectangle.x, rectangle.y, rectangle.width, rectangle.height);
     return path;
   });
+  paths.push(...ROUND_ROAD_POLYGONS.map(polygonPath));
   if (complex) paths.push(...COMPLEX_ROAD_POLYGONS.map(polygonPath));
   // 先画所有外沿，再填充路面的并集，避免路缘横穿支路开口。
   context.strokeStyle = COLORS.edge;
@@ -293,6 +334,11 @@ function drawTurnLaneArrow(context, x, y, direction, heading = 0, scale = 1) {
   context.stroke();
   context.restore();
   drawArrowHead(context, endX, endY, sign < 0 ? Math.PI : 0, 8, color);
+  if (direction === 'straight-right') {
+    context.strokeStyle = color; context.lineWidth = 4;
+    context.beginPath(); context.moveTo(0, 0); context.lineTo(0, -30); context.stroke();
+    drawArrowHead(context, 0, -30, -Math.PI / 2, 8, color);
+  }
   context.restore();
 }
 
@@ -395,10 +441,10 @@ function stopSign(context, signX, signY) {
   context.textBaseline = 'alphabetic';
 }
 
-function giveWaySign(context, signX, signY) {
+function giveWaySign(context, signX, signY, heading = Math.PI) {
   context.save();
   context.translate(signX, signY);
-  context.rotate(Math.PI);
+  context.rotate(heading);
   context.fillStyle = '#bb5043';
   context.beginPath();
   context.moveTo(-20, -18);
@@ -677,7 +723,10 @@ function drawMarkers(context, game) {
 export function render(context, game, width, height) {
   context.clearRect(0, 0, width, height);
   context.save();
-  const scale = Math.max(.6, Math.min(1.25, height / 370));
+  const ringDistance = Math.hypot(game.car.x - WORLD.roundabout.x, game.car.y - WORLD.roundabout.y);
+  const ringFocus = Math.max(0, Math.min(1, (320 - ringDistance) / 100));
+  // 接近较宽的双入口环岛时轻微拉远，停车线前仍能看清岛体和出口。
+  const scale = Math.max(.6, Math.min(1.25, height / 370)) * (1 - .25 * ringFocus);
   context.translate(width / 2, height * .62);
   context.scale(scale, scale);
   context.rotate(-game.car.angle);
@@ -741,6 +790,8 @@ export function renderMiniMap(context, game, width, height) {
     context.fillStyle = '#a9b8a8';
     context.fill(polygonPath(BRIDGE_ROAD_POLYGON));
   }
+  context.fillStyle = '#a9b8a8';
+  for (const points of ROUND_ROAD_POLYGONS) context.fill(polygonPath(points));
   const ring = WORLD.roundabout;
   circle(context, ring.x, ring.y, ring.outer, '#a9b8a8');
   circle(context, ring.x, ring.y, ring.inner, '#385e51');

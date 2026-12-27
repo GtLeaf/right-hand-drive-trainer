@@ -1,6 +1,7 @@
+import { roundaboutPath, roundLocal } from '../src/roundabout.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CONTROL_POINTS, CROSSING, JUNCTIONS, REGIONS, SIGNAL_APPROACHES, WORLD } from '../src/data.js';
+import { CONTROL_POINTS, CROSSING, JUNCTIONS, LAYOUT as L, REGIONS, SIGNAL_APPROACHES, WORLD } from '../src/data.js';
 import { createNpcs, sampleRoute, updateNpcs } from '../src/npc.js';
 import { controlDistance, createPedestrians, crossesFront, junctionConflict, junctionMovement, movementSignal,
   pedestrianCollision, pedestriansHavePriority, recordIndicator, rightArrowState, roundaboutEvents, roundaboutIndicator,
@@ -44,8 +45,8 @@ test('四个朝向都按车头越线，低速驶入对向车道也能被识别',
       y: control.axis === 'y' ? control.position - control.direction * 20 : (control.laneMin + control.laneMax) / 2, angle: control.heading };
     assert.equal(crossesFront(car, { ...car, [control.axis]: car[control.axis] + control.direction * 2 }, control), true);
   }
-  assert.equal(wrongSide({ x: 245, y: 800 }, 0, true, REGIONS.nz), true);
-  assert.equal(wrongSide({ x: 195, y: 800 }, 0, true, REGIONS.nz), false);
+  assert.equal(wrongSide({ x: L.west + 25, y: L.middle + 200 }, 0, true, REGIONS.nz), true);
+  assert.equal(wrongSide({ x: L.west - 25, y: L.middle + 200 }, 0, true, REGIONS.nz), false);
 });
 
 test('四个朝向的右转让对向直行和左转，双方右转不被误判', () => {
@@ -85,7 +86,7 @@ test('NZ 右转红箭头覆盖圆绿灯，专用绿箭头只放右转且不与�
 
 test('黄灯判断记住亮起时停车距离，近距离无法安全停车可通过', () => {
   const approach = SIGNAL_APPROACHES[0];
-  const far = { x: 575, y: approach.position + 120, angle: 0, speed: 70 };
+  const far = { x: (approach.laneMin + approach.laneMax) / 2, y: approach.position + 120, angle: 0, speed: 70 };
   const close = { ...far, y: approach.position + 23 };
   const memory = {};
   assert.equal(signalMustStop(far, approach, 8.1, REGIONS.nz, 'straight', memory), true);
@@ -133,17 +134,22 @@ test('环岛左转、直行、右转入口灯及前一出口后的左灯', () =>
 
 test('环岛实际通过记录区分提前示意、过早打出口灯和逆向', () => {
   function drive(entrySignal, switchAt, lead = 4) {
-    const state = {}, car = { x: 600, y: 760, angle: 0, speed: 30, signal: entrySignal, signalSince: -lead };
+    const plan = roundaboutPath(Math.PI, Math.PI / 2), state = {};
+    const start = plan.points.findIndex(p => roundLocal(p, Math.PI).outward < WORLD.roundabout.giveDistance + 24);
+    const car = { ...plan.points[start], angle: 0, speed: 30, signal: entrySignal, signalSince: -lead };
     let previous = { ...car }, time = 0, events = [];
     roundaboutEvents(state, previous, car, time, REGIONS.nz);
-    for (let i = 0; i <= 100; i++) {
-      previous = { ...car }; time += .1;
-      const a = Math.PI + i / 100 * Math.PI * 1.5;
-      const radius = i < 5 ? 134 - i * 10 : i > 95 ? 82 + (i - 95) * 12 : 82;
-      Object.assign(car, { x: 600 + Math.sin(a) * radius, y: 600 - Math.cos(a) * radius, angle: a + Math.PI / 2 });
-      if (i >= switchAt && car.signal !== 'left') { car.signal = 'left'; car.signalSince = time; }
+    for (let i = start + 1; i < plan.points.length; i++) {
+      previous = { ...car }; time += .05;
+      const point = plan.points[i], next = plan.points[Math.min(i + 1, plan.points.length - 1)];
+      Object.assign(car, point);
+      if (point !== next) car.angle = Math.atan2(next.x - point.x, point.y - next.y);
+      const a = Math.atan2(point.x - WORLD.roundabout.x, WORLD.roundabout.y - point.y);
+      const progress = (a - Math.PI + Math.PI * 4) % (Math.PI * 2);
+      if (progress >= switchAt / 100 * Math.PI * 1.5 && car.signal !== 'left') { car.signal = 'left'; car.signalSince = time; }
       events.push(...roundaboutEvents(state, previous, car, time, REGIONS.nz));
     }
+    assert.equal(state.completed, true, '必须实际经过入口和出口，避免空跑判定');
     return events;
   }
   assert.deepEqual(drive('right', 70), []);
@@ -151,8 +157,8 @@ test('环岛实际通过记录区分提前示意、过早打出口灯和逆向',
   assert.ok(drive('right', 30).includes('round-exit-early'));
   assert.ok(drive('right', 70, 0).includes('round-entry-late'));
   const a = Math.PI - .0001;
-  const car = { x: 600 + Math.sin(a) * 82, y: 600 - Math.cos(a) * 82, angle: a - Math.PI / 2, speed: 2, signal: 'right' };
-  assert.ok(roundaboutEvents({ active: { arm: Math.PI, entered: true } }, { x: 600, y: 682 }, car, 5, REGIONS.nz).includes('round-wrong-way'));
+  const car = { x: WORLD.roundabout.x + Math.sin(a) * 82, y: WORLD.roundabout.y - Math.cos(a) * 82, angle: a - Math.PI / 2, speed: 2, signal: 'right' };
+  assert.ok(roundaboutEvents({ active: { arm: Math.PI, entered: true } }, { x: WORLD.roundabout.x, y: WORLD.roundabout.y + 82 }, car, 5, REGIONS.nz).includes('round-wrong-way'));
 
 });
 
@@ -181,8 +187,8 @@ test('行人加入自由车流后持续循环，无碰撞且 NPC 的环岛示意
 
 test('NPC 实际接近信号口：红箭头等待、专用绿箭头右转', () => {
   // 构造一段可行驶的右转轨迹，覆盖 NPC 调度与共享灯号函数之间的连接。
-  const points = [{ x: 575, y: 330 }, { x: 575, y: 259 }, { x: 575, y: 230 },
-    { x: 580, y: 195 }, { x: 600, y: 172 }, { x: 640, y: 165 }, { x: 750, y: 165 }];
+  const points = [[-25, 140], [-25, 69], [-25, 40], [-20, 5], [0, -18], [40, -25], [150, -25]]
+    .map(([dx, dy]) => ({ x: L.center + dx, y: L.north + dy }));
   const lengths = [0];
   for (let i = 1; i < points.length; i++) lengths.push(lengths.at(-1) + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
   const npc = createNpcs(2, 'normal', REGIONS.nz)[0];
@@ -193,9 +199,9 @@ test('NPC 实际接近信号口：红箭头等待、专用绿箭头右转', () =
   npc.progress = 0; Object.assign(npc, sampleRoute(npc.route, 0), { speed: 30 });
   for (let frame = 0; frame < 360; frame++) updateNpcs([npc], 1 / 60, 1, REGIONS.nz, away);
   assert.equal(npc.speed, 0);
-  assert.ok(npc.y - 19 > 240);
+  assert.ok(npc.y - 19 > L.north + 50);
   for (let frame = 0; frame < 300; frame++) updateNpcs([npc], 1 / 60, 24, REGIONS.nz, away);
-  assert.ok(npc.x > 640);
+  assert.ok(npc.x > L.center + 40);
 });
 
 test('复杂 T 的穿越与汇入分别检查对应方向的交通', async () => {

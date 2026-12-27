@@ -1,5 +1,6 @@
+import { ROUND_ARMS, roundaboutPath, roundArmIndex } from './roundabout.js';
 import { BRIDGE, COMPLEX_T, CONTROL_POINTS, CROSSING, JUNCTIONS, LAYOUT, LEVELS, SIGNAL_APPROACHES, WORLD } from './data.js';
-import { clamp, distance, inBridgeCorridor, inComplexMedian, complexTrafficConflict, updateStop, signalMustStop, junctionMovement, junctionConflict, movementsConflict, turnFrom, headingFor, roundaboutConflict, roundaboutIndicator, ringArm, pedestriansHavePriority } from './rules.js';
+import { clamp, distance, inBridgeCorridor, inComplexMedian, complexTrafficConflict, updateStop, signalMustStop, junctionMovement, junctionConflict, movementsConflict, turnFrom, headingFor, roundaboutConflict, roundaboutIndicator, ringArm, pedestriansHavePriority, roundaboutMergeConflict } from './rules.js';
 
 function createRoute(id) {
   const points = [];
@@ -35,11 +36,16 @@ function createRoute(id) {
       }
       return this;
     },
-    arc(from, to) {
-      const steps = Math.ceil((to - from) * 82 / 8);
-      for (let step = 1; step <= steps; step += 1) {
-        const angle = from + (to - from) * step / steps;
-        add(WORLD.roundabout.x + Math.sin(angle) * 82, WORLD.roundabout.y - Math.cos(angle) * 82);
+    round(entryArm, exitArm) {
+      const plan = roundaboutPath(entryArm, exitArm);
+      this.line(plan.points[0].x, plan.points[0].y);
+      for (const [index, point] of plan.points.entries()) {
+        add(point.x, point.y);
+        if (index === plan.markers.entry) this.mark(ROUND_ARMS[roundArmIndex(entryArm)].id);
+        if (index === plan.markers.circulate) this.mark('ring-entered');
+        if (index === plan.markers.merge && plan.lane === 'right') this.mark('ring-merge');
+        if (index === plan.markers.exit) this.mark('ring-exit');
+        if (index === plan.markers.clear) this.mark('ring-clear');
       }
       return this;
     },
@@ -55,7 +61,6 @@ function createRoute(id) {
 }
 
 const L = LAYOUT;
-const ringPoint = angle => [L.center + Math.sin(angle) * 82, L.middle - Math.cos(angle) * 82];
 
 function townRoute(complex = false) {
   const route = createRoute('town').move(L.west - 25, L.north + 180)
@@ -77,9 +82,7 @@ function townRoute(complex = false) {
     route.line(L.branch + 25, L.middle - 48).mark('give-t').line(L.branch + 25, L.middle - 40)
       .curve(L.branch + 25, L.middle + 25, L.branch - 50, L.middle + 25);
   }
-  return route.line(L.center + 115, L.middle + 25).mark('round-east')
-    .line(...ringPoint(1.875)).arc(1.875, 4.4).mark('ring-exit')
-    .line(L.center - 120, L.middle + 25)
+  return route.round(Math.PI / 2, Math.PI * 1.5)
     .line(L.west + 90, L.middle + 25).mark('west-middle-east').line(L.west + 25, L.middle + 25)
     .curve(L.west - 25, L.middle + 25, L.west - 25, L.middle - 45)
     .line(L.west - 25, L.north + 180).finish();
@@ -94,9 +97,7 @@ function lowerEastRoute(region) {
     .line(BRIDGE.to, L.south).curve(BRIDGE.to + 15, L.south, BRIDGE.taperEast, L.south - 25);
   else route.line(BRIDGE.to + 25, L.south - 25);
   return route.line(L.center - 50, L.south - 25).curve(L.center - 25, L.south - 25, L.center - 25, L.south - 50)
-    .line(L.center - 25, L.middle + 115).mark('round-south')
-    .line(...ringPoint(3.45)).arc(3.45, 4.4).mark('ring-exit')
-    .line(L.center - 120, L.middle + 25)
+    .round(Math.PI, Math.PI * 1.5)
     .line(L.west + 90, L.middle + 25).mark('west-middle-east').line(L.west + 50, L.middle + 25)
     .curve(L.west + 25, L.middle + 25, L.west + 25, L.middle + 70)
     .line(L.west + 25, L.middle + 100).finish();
@@ -106,9 +107,7 @@ function lowerWestRoute(region) {
   const route = createRoute('lower-west').move(L.west - 25, L.middle + 100)
     .line(L.west - 25, L.middle + 90).mark('west-middle-south').line(L.west - 25, L.middle + 50)
     .curve(L.west - 25, L.middle - 25, L.west + 50, L.middle - 25)
-    .line(L.center - 115, L.middle - 25).mark('round-west')
-    .line(...ringPoint(5.02)).arc(5.02, 9.12).mark('ring-exit')
-    .line(L.center + 25, L.middle + 115).line(L.center + 25, L.south - 50)
+    .round(Math.PI * 1.5, Math.PI).line(L.center + 25, L.south - 50)
     .curve(L.center + 25, L.south + 25, L.center - 50, L.south + 25)
     .line(BRIDGE.approachEast + (region.bridge ? 22 : 0), L.south + 25).mark('bridge-east');
   if (region.bridge) route.line(BRIDGE.taperEast, L.south + 25)
@@ -131,9 +130,7 @@ function mainEastRoute(complex) {
     .curve(L.east - 25, L.north + 25, L.east - 75, L.north + 25)
     .line(L.center + 50, L.north + 25).mark('westbound')
     .curve(L.center + 25, L.north + 25, L.center + 25, L.north + 75)
-    .line(L.center + 25, L.middle - 115).mark('round-north')
-    .line(...ringPoint(.3)).arc(.3, 1.25).mark('ring-exit')
-    .line(L.center + 115, L.middle - 25).line(t.mainFrom, L.middle - 25);
+    .round(0, Math.PI / 2).line(t.mainFrom, L.middle - 25);
   return route.finish();
 }
 
@@ -141,9 +138,7 @@ function mainWestRoute(complex) {
   const t = COMPLEX_T;
   const route = createRoute('main-west').move(t.mainTo, L.middle + 25);
   if (complex) route.line(t.mainFullTo, t.westboundLane).line(t.mainFullFrom, t.westboundLane);
-  route.line(t.mainFrom, L.middle + 25).line(L.center + 115, L.middle + 25).mark('round-east')
-    .line(...ringPoint(1.875)).arc(1.875, 3.0).mark('ring-exit')
-    .line(L.center + 25, L.middle + 115).line(L.center + 25, L.south - 75)
+  route.line(t.mainFrom, L.middle + 25).round(Math.PI / 2, Math.PI).line(L.center + 25, L.south - 75)
     .curve(L.center + 25, L.south - 25, L.center + 100, L.south - 25)
     .line(L.east - 75, L.south - 25)
     .curve(L.east - 25, L.south - 25, L.east - 25, L.south - 75)
@@ -156,9 +151,7 @@ function mainWestRoute(complex) {
 function signalOncomingRoute() {
   return createRoute('signal-oncoming').move(L.center + 25, L.north - 77)
     .line(L.center + 25, L.north - 50).mark('southbound')
-    .line(L.center + 25, L.middle - 115).mark('round-north')
-    .line(...ringPoint(.3)).arc(.3, 6.0).mark('ring-exit')
-    .line(L.center - 25, L.middle - 115)
+    .round(0, 0)
     .line(L.center - 25, L.north + 50).mark('northbound')
     .line(L.center - 25, L.north - 77)
     .turn(L.center, L.north - 77, 25, Math.PI, Math.PI * 2).finish();
@@ -178,8 +171,16 @@ export function npcRoutes(region, complex = false) {
       }
       const entry = route.markers.find(marker => marker.name.startsWith('round-'));
       const exit = route.markers.find(marker => marker.name === 'ring-exit');
+      const entryArm = ROUND_ARMS.find(control => control.id === entry.name).arm;
+      const exitArm = ringArm(sampleRoute(route, exit.at));
+      const plan = roundaboutPath(entryArm, exitArm);
       route.roundabout = { entry: entry.at, exit: exit.at,
-        entryArm: ringArm(sampleRoute(route, entry.at)), exitArm: ringArm(sampleRoute(route, exit.at + 80)) };
+        clear: route.markers.find(marker => marker.name === 'ring-clear').at,
+        entryArm, exitArm, lane: plan.lane,
+        entered: route.markers.find(marker => marker.name === 'ring-entered').at,
+        entryPath: plan.points.slice(plan.markers.entry, plan.markers.circulate + 1),
+        path: plan.points.slice(plan.markers.entry, plan.markers.clear + 1),
+        mergePath: plan.points.slice(plan.markers.merge, plan.markers.exit + 1) };
       route.turns = [];
       route.junctionPasses = [];
       for (const junction of JUNCTIONS.filter(item => item.type !== 'roundabout')) {
@@ -253,7 +254,7 @@ export function createNpcs(levelId, density, region) {
 
 function nextMarker(npc) {
   let closest = null;
-  for (const marker of npc.route.markers.filter(item => item.name !== 'ring-exit')) {
+  for (const marker of npc.route.markers.filter(item => !['ring-exit', 'ring-clear', 'ring-entered'].includes(item.name))) {
     const ahead = marker.at >= npc.progress ? marker.at - npc.progress : npc.route.length - npc.progress + marker.at;
     if (!closest || ahead < closest.ahead) closest = { ...marker, ahead };
   }
@@ -285,6 +286,15 @@ function complexEntryReserved(npc, others, player) {
 }
 
 function blocked(npc, marker, others, player, delta, elapsed, region, pedestrians) {
+  if (marker.name === 'ring-merge') {
+    const plan = npc.route.roundabout;
+    if (npc.roundExitReservation) return false;
+    if (roundaboutMergeConflict(npc, [...others, player], plan.exitArm)
+      || others.some(other => other !== npc && other.roundExitReservation
+        && movementsConflict({ path: plan.mergePath }, { path: other.route.roundabout.mergePath }))) return true;
+    if (marker.ahead < 6) npc.roundExitReservation = true;
+    return false;
+  }
   if (marker.name === 'pedestrian') return pedestriansHavePriority(pedestrians);
   if (marker.name.startsWith('junction:')) {
     const junction = JUNCTIONS.find(item => `junction:${item.id}` === marker.name);
@@ -363,7 +373,15 @@ function blocked(npc, marker, others, player, delta, elapsed, region, pedestrian
   if (!control) return false;
   if (marker.name === 'give-t') return junctionConflict(npc, JUNCTIONS.find(item => item.id === 'give-t'),
     [...others, player], region, npc.movement);
-  return roundaboutConflict(npc, control, [...others, player]);
+  if (npc.roundReservation) return false;
+  if (roundaboutConflict(npc, control, [...others, player])) return true;
+  // 入环过渡与出口分别预留，已驶过的路段及时释放，不锁住整段绕行路线。
+  const reserved = others.some(other => other !== npc && (
+    other.roundReservation && movementsConflict({ path: npc.route.roundabout.entryPath }, { path: other.route.roundabout.entryPath })
+    || other.roundExitReservation && movementsConflict(npc.route.roundabout, { path: other.route.roundabout.mergePath })));
+  if (reserved) return true;
+  if (marker.ahead < 6) npc.roundReservation = true;
+  return false;
 }
 
 function upcomingSignal(npc) {
@@ -406,9 +424,12 @@ export function updateNpcs(npcs, delta, elapsed, region, player, pedestrians = [
       if (radius < 85) npc.junctionEntered = true;
       if (npc.junctionEntered && radius > 110) npc.junctionReservation = false;
     }
+    const ringPlan = npc.route.roundabout;
+    if (npc.roundReservation && (npc.progress > ringPlan.entered + 28 || npc.progress < ringPlan.entry - 10)) npc.roundReservation = false;
+    if (npc.roundExitReservation && (npc.progress > ringPlan.exit + 45 || npc.progress < ringPlan.entry - 10)) npc.roundExitReservation = false;
     const marker = nextMarker(npc);
     const mustWait = marker && marker.ahead < 70 && blocked(npc, marker, npcs, player, delta, elapsed, region, pedestrians);
-    const cruise = npc.route.id === 'signal-oncoming' && npc.y < L.north - 35 ? Math.min(15, npc.cruiseSpeed) : npc.cruiseSpeed;
+    const cruise = distance(npc, WORLD.roundabout) < WORLD.roundabout.outer + 65 ? Math.min(28, npc.cruiseSpeed) : npc.route.id === 'signal-oncoming' && npc.y < L.north - 35 ? Math.min(15, npc.cruiseSpeed) : npc.cruiseSpeed;
     const targetSpeed = mustWait ? Math.min(npc.cruiseSpeed, Math.max(0, marker.ahead - 3) * 1.8) : cruise;
     npc.speed = clamp(npc.speed + clamp(targetSpeed - npc.speed, -90 * delta, 55 * delta), 0, npc.cruiseSpeed);
     if (mustWait && marker.ahead < 3.1 && npc.speed < .2) npc.speed = 0;

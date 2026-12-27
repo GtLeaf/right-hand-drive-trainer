@@ -16,7 +16,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('http://localhost:5173/');
   const checks = await page.evaluate(async () => {
-    const { CONTROL_POINTS, CROSSING, JUNCTIONS, REGIONS, SIGNAL_APPROACHES, WORLD } = await import('/src/data.js');
+    const { CONTROL_POINTS, CROSSING, JUNCTIONS, LAYOUT: L, REGIONS, SIGNAL_APPROACHES, WORLD } = await import('/src/data.js');
     const { npcRoutes, sampleRoute } = await import('/src/npc.js');
     const { roundaboutIndicator, isOnRoad } = await import('/src/rules.js');
     const driver = window.trafficTest, checks = [];
@@ -67,12 +67,12 @@ try {
       step(game, { x: junction.x - Math.sin(angle) * 40, y: junction.y + Math.cos(angle) * 40, angle: angle + .6 });
       expect(`右转让对向车 ${angle}`, game, 'oncoming', true);
     }
-    game = setup({ x: 575, y: 310, angle: 0, signal: 'right' });
+    game = setup({ x: L.center - 25, y: L.north + 120, angle: 0, signal: 'right' });
     step(game, {});
-    step(game, { x: 600, y: 175, angle: 1 });
-    step(game, { x: 685, y: 215, angle: Math.PI / 2 });
+    step(game, { x: L.center, y: L.north - 15, angle: 1 });
+    step(game, { x: L.center + 85, y: L.north + 25, angle: Math.PI / 2 });
     expect('转弯后进入对向车道被记录', game, 'turn-lane', true);
-    game = setup({ x: 245, y: 820, angle: 0, speed: 2 });
+    game = setup({ x: L.west + 25, y: L.middle + 220, angle: 0, speed: 2 });
     for (let i = 0; i < 35; i++) step(game, { y: game.car.y - .03 });
     expect('低速逆行仍被记录', game, 'wrong-side', true);
     game = setup({ x: CROSSING.x - 28, y: CROSSING.y - 25, angle: Math.PI / 2 });
@@ -101,13 +101,14 @@ try {
   const capture = async (name, scene) => {
     await page.evaluate(async scene => {
       const { createPedestrians } = await import('/src/rules.js');
+      const { LAYOUT: L, CROSSING } = await import('/src/data.js');
       const { startLevel, render, renderMiniMap } = window.trafficTest;
       startLevel(8);
       const game = window.trafficTest.game;
       game.npcs = []; game.elapsed = scene === 'crossing' ? 10 : 24;
-      Object.assign(game.car, scene === 'crossing' ? { x: 303, y: 165, angle: Math.PI / 2 } : { x: 575, y: 288, angle: 0, signal: 'right' });
+      Object.assign(game.car, scene === 'crossing' ? { x: CROSSING.x - 67, y: CROSSING.y - 25, angle: Math.PI / 2 } : { x: L.center - 25, y: L.north + 98, angle: 0, signal: 'right' });
       game.pedestrians = createPedestrians();
-      if (scene === 'crossing') Object.assign(game.pedestrians[0], { state: 'crossing', y: 174 });
+      if (scene === 'crossing') Object.assign(game.pedestrians[0], { state: 'crossing', y: CROSSING.y - 16 });
       for (const [selector, renderer] of [['#game-canvas', render], ['#mini-map', renderMiniMap]]) {
         const canvas = document.querySelector(selector), bounds = canvas.getBoundingClientRect();
         canvas.width = bounds.width; canvas.height = bounds.height;

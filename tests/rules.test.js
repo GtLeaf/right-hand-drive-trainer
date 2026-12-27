@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BRIDGE, COMPLEX_T, LAYOUT, LEVELS, REGIONS, WORLD } from '../src/data.js';
+import { BRIDGE, COMPLEX_T, LAYOUT, LEVELS, REGIONS, ROUND_APPROACH, WORLD } from '../src/data.js';
 import { crossed, crossesControl, inComplexMedian, isOnRoad, lightState, signalApproachForCar, steeringStep, wrongSide } from '../src/rules.js';
 import { SIGNAL_APPROACHES } from '../src/data.js';
 const L = LAYOUT;
@@ -120,12 +120,18 @@ test('等待位置容纳完整横向车身，让行线前车身不侵入主路',
 });
 
 test('扩大地图保留车道尺度，并给复杂路口与环岛留出独立接近路段', () => {
-  assert.equal(WORLD.width, 1600);
-  assert.equal(WORLD.height, 1200);
-  assert.ok(t.x - WORLD.roundabout.x >= 500);
+  assert.equal(WORLD.width, 2000);
+  assert.equal(WORLD.height, 1520);
+  const ring = WORLD.roundabout, extent = ROUND_APPROACH.taper + 24;
+  // 四向渐宽区与相邻路口／复杂 T 加宽区之间至少留一辆车长以上的普通直路。
+  for (const freeSpan of [ring.y - L.north - 48, ring.x - L.west - 48, L.south - 48 - ring.y, t.mainFrom - ring.x]) {
+    assert.ok(freeSpan - extent >= 50, '渐宽区不能挤进相邻路口');
+  }
+  assert.ok(ROUND_APPROACH.taper - ROUND_APPROACH.full >= 160, '选道过渡应平缓');
+  assert.ok(ROUND_APPROACH.full - ring.giveDistance >= 80, '入口须保留完整双车道');
   assert.ok(t.giveWayY - t.branchFullFrom >= 120);
   assert.ok(t.mainTo - t.x >= 250);
-  assert.equal(WORLD.roundabout.outer, 113);
+  assert.equal(WORLD.roundabout.outer - WORLD.roundabout.inner, 92, '两条环道各保留约一条车道宽度');
   for (const level of LEVELS) {
     const complex = level.scenario === 'complex-t' || level.free;
     for (const point of [level.start, ...level.checkpoints]) {

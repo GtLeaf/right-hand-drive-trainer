@@ -1,3 +1,4 @@
+import { ROUND_ARMS, ROUND_ROAD_POLYGONS, roundLocal, roundApproach, roundSection, roundPoint } from './roundabout.js';
 import { BRIDGE, bridgeHalfWidth, COMPLEX_ROAD_POLYGONS, COMPLEX_T, complexBranchSection, CROSSING, JUNCTIONS, ROADS, SIGNAL_APPROACHES, WORLD } from './data.js';
 
 export const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
@@ -71,6 +72,7 @@ export function isOnRoad(position, region, complex = false) {
   const radius = distance(position, roundabout);
   if (radius >= roundabout.inner && radius <= roundabout.outer) return true;
   if (radius < roundabout.inner) return false;
+  if (ROUND_ROAD_POLYGONS.some(points => pointInPolygon(position, points))) return true;
   if (complex && COMPLEX_ROAD_POLYGONS.some(points => pointInPolygon(position, points))) return true;
   if (region?.bridge && position.x >= BRIDGE.taperWest && position.x <= BRIDGE.taperEast
     && Math.abs(position.y - BRIDGE.y) <= 60) return Math.abs(position.y - BRIDGE.y) <= bridgeHalfWidth(position.x);
@@ -80,7 +82,14 @@ export function isOnRoad(position, region, complex = false) {
 }
 
 export function wrongSide(position, angle, complex = false, region) {
-  if (distance(position, WORLD.roundabout) < 125) return false;
+  if (distance(position, WORLD.roundabout) <= WORLD.roundabout.outer + 6) return false;
+  for (const { arm } of ROUND_ARMS) {
+    const local = roundLocal(position, arm), section = roundSection(local.outward, arm);
+    if (local.outward >= WORLD.roundabout.giveDistance - 10 && local.outward <= roundApproach(arm).taper + 24
+      && local.lateral >= section.left && local.lateral <= section.right && Math.abs(Math.cos(angle - arm)) > .7) {
+      return Math.cos(angle - arm) > 0 ? local.lateral < -4 : local.lateral > 4;
+    }
+  }
   if (JUNCTIONS.some(junction => !(complex && junction.id === 'give-t') && distance(position, junction) < junction.radius + 12)) return false;
   if (region?.bridge !== false && position.x > BRIDGE.approachWest && position.x < BRIDGE.approachEast && Math.abs(position.y - BRIDGE.y) < 50) return false;
   if (complex) {
@@ -254,14 +263,27 @@ export function roundaboutIndicator(entry, exit, position, onRing) {
   return progress >= travel - Math.PI / 2 ? 'left' : turn === 'right' ? 'right' : null;
 }
 export function roundaboutConflict(car, control, vehicles) {
-  const entry = ringAngle(control);
+  const entry = control.arm ?? ringArm(control), ring = WORLD.roundabout;
   return vehicles.some(other => {
     if (!other || other === car) return false;
-    const radius = distance(other, WORLD.roundabout);
-    if (radius < WORLD.roundabout.inner || radius > WORLD.roundabout.outer + 8) return false;
+    const radius = distance(other, ring);
+    if (radius < ring.inner || radius > ring.outer + 16) return false;
     const behind = clockwiseDistance(ringAngle(other), entry);
-    // 检查从右侧即将经过入口的环内车辆，出口方向不同的远车不阻塞整个环岛。
-    return behind < 1.35 || distance(other, control) < 46;
+    // 内外道来车均可能经过入口或驶向同一出口；不能只看外圈是否空闲。
+    return behind < 1.2 || distance(other, frontPoint(car)) < 52;
+  });
+}
+
+export function roundaboutMergeConflict(car, vehicles, exitArm) {
+  const ring = WORLD.roundabout;
+  const mouth = roundPoint(exitArm, ring.giveDistance, 25);
+  return vehicles.some(other => {
+    if (!other || other === car) return false;
+    const radius = distance(other, ring);
+    // 尚在线前等待的车不占有环内外道；已经驶出的前车由跟车间距处理。
+    if (radius < ring.divider + 5 || radius > ring.outer + 12) return false;
+    const beforeExit = clockwiseDistance(ringAngle(other), exitArm);
+    return beforeExit < 1.25 && (distance(car, other) < 95 || distance(other, mouth) < 90);
   });
 }
 
@@ -319,33 +341,61 @@ export function recordIndicator(car, time) {
   }
 }
 
-export function roundaboutEvents(state, previous, car, time, region) {
-  const events = [];
-  const radius = distance(car, WORLD.roundabout);
-  const before = distance(previous, WORLD.roundabout);
-  const toward = (WORLD.roundabout.x - car.x) * Math.sin(car.angle) - (WORLD.roundabout.y - car.y) * Math.cos(car.angle);
-  if (!state.active && radius > 125 && radius < 180 && toward > 0) {
-    state.active = { arm: ringArm(car), entered: false, leftProgress: null };
+export function roundaboutEvents(state, previous, car, time, region, vehicles = []) {
+  const events = [], ring = WORLD.roundabout;
+  const radius = distance(car, ring), before = distance(previous, ring);
+  if (!state.active) {
+    const control = ROUND_ARMS.find(item => {
+      const local = roundLocal(car, item.arm);
+      return local.outward > ring.giveDistance - 15 && local.outward < roundApproach(item.arm).taper + 35
+        && local.lateral < 2 && local.lateral > -100 && Math.cos(car.angle - item.arm - Math.PI) > .6;
+    });
+    if (control) state.active = { arm: control.arm, entered: false, leftProgress: null, samples: [], control };
   }
   const visit = state.active;
   if (!visit) return events;
-  if (!visit.entered && radius <= 134) {
+  if (!visit.entered && crossesFront(previous, car, visit.control)) {
     visit.entered = true; visit.signal = car.signal; visit.signalLead = time - (car.signalSince ?? time);
+    visit.lane = roundLocal(frontPoint(car), visit.arm).lateral < -48 ? 'left' : 'right';
   }
-  if (visit.entered && car.signal === 'left' && visit.leftProgress === null) visit.leftProgress = clockwiseDistance(visit.arm, ringAngle(car));
+  if (!visit.entered) {
+    if (radius > 340 || roundLocal(car, visit.arm).outward < ring.giveDistance - 30) state.active = null;
+    return events;
+  }
+  const progress = clockwiseDistance(visit.arm, ringAngle(car));
+  if (car.signal === 'left' && visit.leftProgress === null) visit.leftProgress = progress;
   if (car.signal !== 'left') visit.leftProgress = null;
-  if (radius < 113 && before < 113 && car.speed > .5 && angleDelta(ringAngle(previous), ringAngle(car)) < -.00001
+  if (radius < ring.outer && before < ring.outer && car.speed > .5
+    && angleDelta(ringAngle(previous), ringAngle(car)) < -.00001
     && Math.cos(car.angle - ringAngle(car) - Math.PI / 2) < -.5) events.push('round-wrong-way');
-  if (visit.entered && radius > 134 && before <= 134 && toward < 0) {
-    const exit = ringArm(car), turn = roundaboutTurn(visit.arm, exit);
+  if (radius < ring.outer && (!visit.lastSample || distance(car, visit.lastSample) > 6)) {
+    visit.samples ||= [];
+    visit.samples.push({ radius, progress });
+    visit.lastSample = { x: car.x, y: car.y };
+  }
+  if (before < ring.divider && radius >= ring.divider) {
+    const exitArm = Math.ceil((ringAngle(car) + .001) / (Math.PI / 2)) * Math.PI / 2;
+    if (roundaboutMergeConflict(car, vehicles, exitArm)) events.push('round-merge-yield');
+  }
+  const exit = ringArm(car), local = roundLocal(car, exit);
+  if (local.outward > ring.giveDistance + 12 && Math.cos(car.angle - exit) > .65) {
+    const turn = roundaboutTurn(visit.arm, exit);
     const expected = turn === 'straight' ? null : turn;
     if (visit.signal !== expected) events.push('round-entry-signal');
     else if (expected && region.code === 'NZ' && visit.signalLead < 3) events.push('round-entry-late');
+    if (visit.lane !== (turn === 'left' ? 'left' : 'right')) events.push('round-entry-lane');
     const travel = clockwiseDistance(visit.arm, exit) || tau;
+    // 外道按标线驶出第一出口，内道在目标出口前才向外衔接；不以 NPC 精确轨迹苛求玩家。
+    const wrongLaneSamples = (visit.samples || []).filter(sample => turn === 'left'
+      ? sample.progress > .65 && sample.progress < 1.0 && sample.radius < ring.divider - 10
+      : sample.progress > .65 && sample.progress < travel - 1.1 && sample.radius > ring.divider + 10);
+    if (wrongLaneSamples.length >= 3) events.push('round-lane');
+    if (local.lateral < 5 || local.lateral > 46) events.push('round-exit-lane');
     if (car.signal !== 'left' || visit.leftProgress === null || time - (car.signalSince ?? time) < .1) events.push('exit-signal');
     else if (turn !== 'left' && visit.leftProgress < travel - Math.PI / 2 - .25) events.push('round-exit-early');
     state.active = null;
-  } else if (radius > 190) state.active = null;
+    state.completed = true;
+  } else if (radius > 340) state.active = null;
   return events;
 }
 

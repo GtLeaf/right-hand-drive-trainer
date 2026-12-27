@@ -302,17 +302,21 @@ function checkTurning(previous) {
     } else if (radius > 200) { game.turnEntry = null; car.movement = null; }
   }
   const messages = {
+    'round-entry-lane': '按本环岛箭头选道：左道只去第一出口，直行或右转请选择右道。',
+    'round-lane': '请沿车道标线行驶：外侧道连接下一出口，不要从外圈连续绕行。',
+    'round-exit-lane': '环岛每个出口只有一条驶出车道，请勿驶入对向入口。',
+    'round-merge-yield': '驶向出口前，请让外侧车道内的车辆先行，不能直接横切。',
     'round-wrong-way': '环岛内必须顺时针行驶，不能逆向绕行。',
     'round-entry-signal': '环岛示意：左转提前打左灯，直行入环不打灯，右转提前打右灯。',
     'round-entry-late': '进入环岛前，左转或右转应至少提前 3 秒示意。',
     'exit-signal': '驶离环岛前，请提前打左转向灯。',
     'round-exit-early': '请通过目标出口的前一个出口后，再打左灯驶出，避免误导来车。'
   };
-  const events = roundaboutEvents(game.roundaboutState, previous, car, game.elapsed, game.region);
-  for (const code of events) report(code, messages[code], code === 'round-wrong-way');
-  const radius = distance(car, WORLD.roundabout);
-  if (!game.roundaboutState.active && radius > 134 && distance(previous, WORLD.roundabout) <= 134) {
+  const events = roundaboutEvents(game.roundaboutState, previous, car, game.elapsed, game.region, game.npcs);
+  for (const code of events) report(code, messages[code], ['round-wrong-way', 'round-merge-yield', 'round-exit-lane'].includes(code));
+  if (game.roundaboutState.completed) {
     car.signal = null; updateSignalButtons();
+    game.roundaboutState.completed = false;
   }
 }
 
