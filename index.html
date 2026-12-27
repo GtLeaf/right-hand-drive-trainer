@@ -7,6 +7,8 @@
     <meta name="description" content="手机上练习新西兰左侧通行、路口让行、环岛和红绿灯的离线小游戏。" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./assets/icon-release/right-side-ready-192.png" />
+    <meta name="apple-mobile-web-app-title" content="左行练习" />
     <link rel="stylesheet" href="./styles.css" />
     <title>左行练习 · Right Side Ready</title>
   </head>
@@ -59,7 +61,7 @@
         </div>
         <div class="drive-controls" id="drive-controls">
           <div class="steer-zone"><span class="control-label">转向 · 左拇指</span><div id="steer-track" class="steer-track" role="slider" aria-label="转向" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0" tabindex="0"><span class="steer-mid"></span><span id="steer-knob" class="steer-knob"></span></div><span class="steer-ends"><span>左</span><span>右</span></span></div>
-          <div class="indicators"><span class="control-label">转向灯</span><div class="indicator-pair"><button type="button" id="signal-left" aria-label="左转向灯">◀</button><button type="button" id="signal-right" aria-label="右转向灯">▶</button></div></div>
+          <div class="indicators"><span class="control-label">转向灯</span><div class="indicator-pair"><button type="button" id="signal-left" aria-label="左转向灯">◀&#xFE0E;</button><button type="button" id="signal-right" aria-label="右转向灯">▶&#xFE0E;</button></div></div>
           <div class="pedals"><button type="button" id="brake" class="pedal brake"><span>刹车</span><small>BRAKE</small></button><button type="button" id="throttle" class="pedal throttle"><span>油门</span><small>GO</small></button></div>
         </div>
         <div class="bottom-strip"><span id="control-hint">键盘：方向键 / WASD，Q、E 转向灯，空格刹车</span><button type="button" id="density-button">车流：标准</button><button type="button" id="mini-toggle" hidden>隐藏小地图</button><button type="button" id="review-button" hidden>查看本次练习</button></div>

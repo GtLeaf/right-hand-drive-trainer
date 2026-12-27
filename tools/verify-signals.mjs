@@ -125,6 +125,8 @@ try {
     ['uk', 'northbound', 1280, 800]
   ]) {
     await page.setViewportSize({ width, height });
+    // 手机尺寸行驶时隐藏标题栏，先回首页再切换地区。
+    if (await page.locator('#back-button').isVisible()) await page.locator('#back-button').click();
     await page.locator(`[data-region="${region}"]`).click();
     await page.evaluate(async ({ region, direction }) => {
       const { SIGNAL_APPROACHES, REGIONS } = await import('/src/data.js');

@@ -89,6 +89,7 @@ function showHome() {
   elements['game-dialog'].hidden = true;
   elements.play.hidden = true;
   elements.home.hidden = false;
+  document.getElementById('app').classList.remove('playing');
   renderLevelList();
 }
 
@@ -106,7 +107,8 @@ function startLevel(id) {
   };
   elements.home.hidden = true;
   elements.play.hidden = false;
-  elements.stage.classList.toggle('free-mode', level.free);
+  document.getElementById('app').classList.add('playing');
+  elements.stage.classList.toggle('free-mode', Boolean(level.free));
   elements['game-dialog'].hidden = true;
   elements['play-index'].textContent = `${String(id).padStart(2, '0')} / ${String(LEVELS.length).padStart(2, '0')} · ${game.region.code}`;
   elements['play-name'].textContent = level.title;
